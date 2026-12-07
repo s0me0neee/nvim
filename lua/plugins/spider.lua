@@ -2,6 +2,7 @@
 -- Ex-command form (not a lua function) so dot-repeat works
 return {
 	"chrisgrieser/nvim-spider",
+	vscode = true,
 	opts = {},
 	keys = {
 		{ "w", "<cmd>lua require('spider').motion('w')<CR>", mode = { "n", "o", "x" }, desc = "Spider w" },

@@ -31,6 +31,27 @@ local function add_detached(ra, fname)
 	return exclude_subdirs(ra, fname) or changed
 end
 
+-- a detachedFiles change alone doesn't reload the workspace, so reload once rust-analyzer has pulled the new settings
+local reload_armed = {}
+local function reload_after_config_pull(client)
+	if reload_armed[client.id] then
+		return
+	end
+	reload_armed[client.id] = true
+	local method = "workspace/configuration"
+	local own = client.handlers[method]
+	client.handlers[method] = function(...)
+		client.handlers[method] = own
+		reload_armed[client.id] = nil
+		-- scheduled so the reload is sent after this request's response
+		vim.schedule(function()
+			-- a handler is required: without one Client:request errors before sending
+			client:request("rust-analyzer/reloadWorkspace", nil, function() end)
+		end)
+		return (own or vim.lsp.handlers[method])(...)
+	end
+end
+
 return {
 	{
 		"mrcjkb/rustaceanvim",
@@ -58,6 +79,9 @@ return {
 						changed = add_to_list(ra.linkedProjects, manifest)
 					end
 					if changed then
+						-- rustaceanvim refreshes hints only on the first ready status; re-arm it for this reload
+						require("rustaceanvim.server_status").reset_client_state(client.id)
+						reload_after_config_pull(client)
 						client:notify("workspace/didChangeConfiguration", { settings = client.settings })
 					end
 				end,
@@ -106,14 +130,6 @@ return {
 				default_settings = {
 					["rust-analyzer"] = {
 						cargo = { features = "all" },
-						inlayHints = {
-							closureReturnTypeHints = { enable = "with_block" },
-							-- lifetimeElisionHints = { enable = "skip_trivial", useParameterNames = true },
-							-- closureCaptureHints = { enable = true },
-							-- expressionAdjustmentHints = { enable = "reborrow" },
-							expressionAdjustmentHints = { enable = "never" },
-							bindingModeHints = { enable = false },
-						},
 						hover = { actions = { references = { enable = true } } },
 						completion = { callable = { snippets = "add_parentheses" } },
 					},

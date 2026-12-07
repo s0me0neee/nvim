@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<profiles version="23">
+  <profile kind="CodeFormatterProfile" name="nvim" version="23">
+    <setting id="org.eclipse.jdt.core.formatter.lineSplit" value="75"/>
+    <setting id="org.eclipse.jdt.core.formatter.comment.line_length" value="75"/>
+  </profile>
+</profiles>

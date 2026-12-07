@@ -1,3 +1,18 @@
+-- Postfix triggers are labeled `.str`, and blink matches on that label. The dot
+-- earns a word-boundary bonus over `strip`, and typing a lone `.` makes blink
+-- guess a `.`-only keyword for those items, so snippets float above everything
+-- that has no dot. Match the bare trigger instead; the label and insertText keep
+-- the dot, and `snippets.score_offset` (-3) is left as the only penalty.
+local function strip_trigger_prefix(_, items)
+	for _, item in ipairs(items) do
+		local core = item.label and item.label:gsub("^[^%w_]+", "")
+		if core ~= item.label then
+			item.filterText = core
+		end
+	end
+	return items
+end
+
 return {
 	"saghen/blink.cmp",
 	lazy = false,
@@ -72,6 +87,7 @@ return {
 				"buffer",
 			},
 			providers = {
+				snippets = { transform_items = strip_trigger_prefix },
 				lsp = {
 					transform_items = function(_, items)
 						for _, item in ipairs(items) do
@@ -111,6 +127,8 @@ return {
 			},
 			menu = {
 				border = "none",
+				-- blink sets winblend per window, overriding the global Neovide acrylic value
+				winblend = vim.g.neovide and 25 or 0,
 				scrollbar = false,
 				draw = {
 					treesitter = { "lsp", "snippets", "buffer" },
@@ -144,6 +162,7 @@ return {
 				end,
 				window = {
 					border = "none",
+					winblend = vim.g.neovide and 25 or 0,
 					max_width = math.floor(vim.o.columns * 0.4),
 					max_height = math.floor(vim.o.lines * 0.3),
 				},

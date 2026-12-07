@@ -15,10 +15,15 @@ return {
 	end,
 	opts = {
 		extra_groups = { "NormalFloat", "FloatBorder", "WhichKeyBorder", "WhichKeyFloat" },
+		-- Neovide: Normal is set black in options.lua; float bgs stay as the acrylic tint
+		exclude_groups = vim.g.neovide and { "Normal", "NormalFloat", "FloatBorder" } or {},
 	},
 	config = function(_, opts)
 		local transparent = require("transparent")
 		transparent.setup(opts)
+		-- themes give these their own bg; prefixes stay registered so later-defined groups clear too
+		transparent.clear_prefix("NeoTree")
+		transparent.clear_prefix("SnacksDashboard")
 		-- loaded after VimEnter, so the plugin's own startup clear has already passed
 		transparent.clear()
 

@@ -61,6 +61,22 @@ for _, lhs in ipairs({ "[n", "]n", "[N", "]N" }) do
 	pcall(vim.keymap.del, "x", lhs)
 end
 
+-- only y and d fill the clipboard; an explicitly named register ("ac) is still honored
+for _, key in ipairs({ "c", "C", "x", "X" }) do
+	vim.keymap.set({ "n", "x" }, key, function()
+		local reg = vim.v.register
+		return (reg == '"' or reg == "+" or reg == "*") and '"_' .. key or key
+	end, { expr = true })
+end
+-- visual P replaces the selection without yanking it
+vim.keymap.set("x", "p", "P")
+
+-- VS Code supplies windows, pickers and UI natively; everything below is terminal-Neovim only
+if vim.g.vscode then
+	require("config.vscode")
+	return
+end
+
 -- built-in commands (window splits/close, q: cmdline window), not maps, so they can only be disabled
 for _, lhs in ipairs({ "<C-w>s", "<C-w>v", "<C-w>c", "q:" }) do
 	vim.keymap.set("n", lhs, "<Nop>")
@@ -167,13 +183,3 @@ vim.keymap.set("x", "<leader>R", function()
 	vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false)
 	substitute_word(first, last)
 end, { desc = "Substitute word under cursor in selected lines" })
-
--- only y and d fill the clipboard; an explicitly named register ("ac) is still honored
-for _, key in ipairs({ "c", "C", "x", "X" }) do
-	vim.keymap.set({ "n", "x" }, key, function()
-		local reg = vim.v.register
-		return (reg == '"' or reg == "+" or reg == "*") and '"_' .. key or key
-	end, { expr = true })
-end
--- visual P replaces the selection without yanking it
-vim.keymap.set("x", "p", "P")

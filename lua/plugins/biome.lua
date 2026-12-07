@@ -15,11 +15,11 @@ return {
 				-- format lone files too
 				["biome-check"] = {
 					require_cwd = false,
-					-- no project config (stop excludes $HOME itself) -> use ~/.biome.json if present, else biome defaults
+					-- no project config (stop excludes $HOME itself) -> use the nvim config's biome.json
 					env = function(_, ctx)
 						local names = { "biome.json", "biome.jsonc", ".biome.json", ".biome.jsonc" }
 						local found = vim.fs.find(names, { upward = true, path = ctx.dirname, stop = vim.env.HOME })
-						local fallback = vim.env.HOME .. "/.biome.json"
+						local fallback = vim.fn.stdpath("config") .. "/biome.json"
 						if #found == 0 and vim.uv.fs_stat(fallback) then
 							return { BIOME_CONFIG_PATH = fallback }
 						end

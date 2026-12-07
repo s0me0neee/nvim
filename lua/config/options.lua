@@ -27,19 +27,41 @@ if vim.g.neovide then
 	vim.keymap.set("c", "<D-v>", "<C-R>+") -- Paste command mode
 	vim.keymap.set("i", "<D-v>", "<C-R>+") -- Paste insert mode
 	vim.keymap.set("t", "<D-v>", '<C-\\><C-n>"+Pi', { noremap = true })
-	vim.o.guifont = "Maple Mono NF:h16.5:w1.5"
+	vim.o.guifont = "Maple Mono NF CN:h16.5:w1.5"
 	vim.g.neovide_opacity = 1
 	vim.g.neovide_scale_factor = 1.0
 	vim.g.neovide_normal_opacity = 0.5
-	vim.g.transparency = 0.2
 	vim.g.neovide_window_blurred = false
 	vim.g.neovide_padding_top = 3
 	vim.o.linespace = 6
+	-- linespace is grid-wide; the braille dashboard art needs it at 0 to stay contiguous
+	vim.api.nvim_create_autocmd({ "FileType", "BufEnter" }, {
+		callback = function()
+			vim.o.linespace = vim.bo.filetype == "snacks_dashboard" and 0 or 6
+		end,
+	})
+	-- Neovide blends Normal's bg at neovide_normal_opacity even when cleared, so make it a neutral black (transparent.lua excludes Normal)
+	vim.api.nvim_create_autocmd("User", {
+		pattern = "TransparentClear",
+		callback = function()
+			local normal = vim.api.nvim_get_hl(0, { name = "Normal" })
+			normal.bg = 0x000000
+			vim.api.nvim_set_hl(0, "Normal", normal)
+		end,
+	})
 	-- noice draws the cmdline; needs Neovide >= 0.17.2 or the statusline stretches into the bottom gap
 	vim.o.cmdheight = 0
 	vim.g.neovide_show_border = false
-	vim.g.neovide_floating_blur_amount_x = 3
-	vim.g.neovide_floating_blur_amount_y = 3
+	-- acrylic floats: Neovide blurs what's behind any float with winblend > 0 and tints it with NormalFloat's bg
+	vim.o.winblend = 25
+	vim.o.pumblend = 25
+	vim.g.neovide_floating_blur_amount_x = 8
+	vim.g.neovide_floating_blur_amount_y = 8
+	vim.g.neovide_floating_shadow = true
+	vim.g.neovide_floating_z_height = 6
+	vim.g.neovide_light_angle_degrees = 45
+	vim.g.neovide_light_radius = 5
+	vim.g.neovide_floating_corner_radius = 0.4
 	vim.g.neovide_macos_simple_fullscreen = false
 	-- the see-through title bar draws the title over the grid; a blank title hides it
 	vim.o.title = true

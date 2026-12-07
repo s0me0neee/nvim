@@ -44,11 +44,28 @@ end
 
 local snippets = {}
 for _, name in ipairs({
-	"str", "repr", "int", "float", "bool", "len", "type", "id", "hash",
-	"list", "tuple", "set", "frozenset", "dict",
-	"sorted", "reversed", "enumerate", "iter", "next",
-	"sum", "min", "max", "abs", "round", "any", "all",
-	"print", "vars", "dir", "range",
+	"str",
+	"int",
+	"float",
+	"bool",
+	"len",
+	"type",
+	"hash",
+	"list",
+	"tuple",
+	"set",
+	"dict",
+	"sorted",
+	"reversed",
+	"enumerate",
+	"iter",
+	"next",
+	"sum",
+	"min",
+	"max",
+	"abs",
+	"round",
+	"map",
 }) do
 	table.insert(snippets, wrap(name))
 end

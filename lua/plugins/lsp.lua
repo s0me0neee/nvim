@@ -66,6 +66,29 @@ return {
 				ty = {
 					cmd = { "ty", "server" },
 					mason = false,
+					-- configurationFile overrides project config, so only set it when the project has none
+					before_init = function(_, config)
+						local found = vim.fs.find(function(name, dir)
+							if name == "ty.toml" then
+								return true
+							end
+							if name ~= "pyproject.toml" then
+								return false
+							end
+							local ok, lines = pcall(vim.fn.readfile, dir .. "/" .. name)
+							return ok and vim.iter(lines):any(function(l)
+								return l:match("^%s*%[tool%.ty[%].]")
+							end)
+						end, {
+							upward = true,
+							path = config.root_dir or vim.fn.getcwd(),
+							stop = vim.env.HOME,
+						})
+						if #found == 0 then
+							-- mutate in place: client.settings shares this table
+							config.settings.ty.configurationFile = vim.fn.stdpath("config") .. "/ty.toml"
+						end
+					end,
 					settings = {
 						ty = {
 							inlayHints = {

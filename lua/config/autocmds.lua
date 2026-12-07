@@ -43,6 +43,10 @@ vim.api.nvim_create_autocmd("FileType", {
 vim.api.nvim_create_autocmd("FileType", {
 	pattern = "rust",
 	callback = function()
+		-- rustaceanvim isn't loaded in VS Code; rust-analyzer's extension covers these there
+		if vim.g.vscode then
+			return
+		end
 		vim.keymap.set("n", "<leader>r", function()
 			vim.cmd.RustLsp({ "runnables", bang = false })
 		end, { buffer = true, desc = " Rust runnables" })

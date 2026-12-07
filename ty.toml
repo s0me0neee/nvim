@@ -1,0 +1,4 @@
+# Used only for projects without their own ty.toml / [tool.ty]
+
+[rules]
+# possibly-unresolved-reference = "warn"
