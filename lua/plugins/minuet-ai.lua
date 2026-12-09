@@ -210,7 +210,7 @@ return {
 		debounce = 300,
 		add_single_line_entry = true,
 		-- Switch between "codestral" and "openai_fim_compatible" (DeepSeek) to compare.
-		provider = "codestral",
+		provider = "openai_fim_compatible",
 		provider_options = {
 			codestral = {
 				api_key = "CODESTRAL_API_KEY",

@@ -2,18 +2,43 @@
 
 require("config.term-jump").setup()
 
-local function dark_bg(group)
+local function hl_bg(group)
 	local hl = vim.api.nvim_get_hl(0, { name = group, link = false })
-	if hl.reverse or not hl.bg then
+	return not hl.reverse and hl.bg or nil
+end
+
+local function rgb(c)
+	return bit.rshift(c, 16), bit.band(bit.rshift(c, 8), 0xff), bit.band(c, 0xff)
+end
+
+-- a candidate equal to the menu bg (lackluster's CursorLine == Pmenu) would hide the selection
+local function dark_bg(group, menu_bg)
+	local bg = hl_bg(group)
+	if not bg or bg == menu_bg then
 		return nil
 	end
-	local r, g, b = bit.rshift(hl.bg, 16), bit.band(bit.rshift(hl.bg, 8), 0xff), bit.band(hl.bg, 0xff)
-	return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.35 and hl.bg or nil
+	local r, g, b = rgb(bg)
+	return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.35 and bg or nil
+end
+
+local function mix(a, b, t)
+	local ar, ag, ab = rgb(a)
+	local br, bg, bb = rgb(b)
+	local function ch(x, y)
+		return math.floor(x + (y - x) * t + 0.5)
+	end
+	return ch(ar, br) * 0x10000 + ch(ag, bg) * 0x100 + ch(ab, bb)
 end
 
 -- reversed or bright selections swap/wash out the per-token label colors, so use a plain dark bg
 local function blink_selection()
-	local bg = dark_bg("PmenuSel") or dark_bg("Visual") or dark_bg("CursorLine")
+	local menu_bg = hl_bg("Pmenu")
+	local bg = dark_bg("PmenuSel", menu_bg) or dark_bg("Visual", menu_bg) or dark_bg("CursorLine", menu_bg)
+	-- only bright candidates left: tint the menu bg toward the theme's selection color instead
+	local bright = hl_bg("PmenuSel") or hl_bg("Visual")
+	if not bg and menu_bg and bright then
+		bg = mix(menu_bg, bright, 0.2)
+	end
 	vim.api.nvim_set_hl(0, "BlinkCmpMenuSelection", { bg = bg })
 end
 blink_selection()
