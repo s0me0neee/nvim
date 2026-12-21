@@ -8,6 +8,7 @@ return {
 	init = function()
 		-- registered at startup so it also sees LazyVim's and themery's initial colorscheme
 		vim.api.nvim_create_autocmd("ColorSchemePre", {
+			group = vim.api.nvim_create_augroup("transparent_requested_scheme", { clear = true }),
 			callback = function(ev)
 				requested_scheme = ev.match
 			end,

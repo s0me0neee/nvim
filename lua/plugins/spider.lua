@@ -10,6 +10,16 @@ return {
 		{ "b", "<cmd>lua require('spider').motion('b')<CR>", mode = { "n", "o", "x" }, desc = "Spider b" },
 		{ "ge", "<cmd>lua require('spider').motion('ge')<CR>", mode = { "n", "o", "x" }, desc = "Spider ge" },
 		-- keep vim's cw = "change to end of word" (spider's cw would act like dw)
-		{ "cw", "c<cmd>lua require('spider').motion('e')<CR>", desc = "Change to end of subword" },
+		{
+			"cw",
+			function()
+				-- same clipboard rule as keymaps.lua's c: only a named register keeps the changed text
+				local reg = vim.v.register
+				local blackhole = (reg == '"' or reg == "+" or reg == "*") and '"_' or ""
+				return blackhole .. "c<cmd>lua require('spider').motion('e')<CR>"
+			end,
+			expr = true,
+			desc = "Change to end of subword",
+		},
 	},
 }

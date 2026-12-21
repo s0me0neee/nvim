@@ -93,11 +93,14 @@ vim.keymap.set("n", "<esc>", function()
 	vim.cmd("noh")
 	LazyVim.cmp.actions.snippet_stop()
 	local docs = package.loaded["noice.lsp.docs"]
-	if docs then
+	-- _messages is noice-internal; if it changes, <esc> must still work
+	if docs and type(docs._messages) == "table" then
 		for _, message in pairs(docs._messages) do
-			if message:win() then
-				docs.hide(message)
-			end
+			pcall(function()
+				if message:win() then
+					docs.hide(message)
+				end
+			end)
 		end
 	end
 	return "<esc>"

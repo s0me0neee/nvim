@@ -136,6 +136,8 @@ function M.setup()
 		desc = "Record the shell's cwd announced via OSC 7",
 		callback = function(ev)
 			local dir, n = ev.data.sequence:gsub("\027]7;file://[^/]*", "")
+			-- OSC 7 paths are URL-encoded (spaces arrive as %20)
+			dir = vim.uri_decode(dir)
 			if n > 0 and vim.fn.isdirectory(dir) == 1 then
 				vim.b[ev.buf].osc7_dir = dir
 			end
@@ -145,9 +147,7 @@ function M.setup()
 	vim.api.nvim_create_autocmd("TermOpen", {
 		group = group,
 		callback = function(ev)
-			-- buffer-local, and only gf: <leader>gf keeps LazyVim's git file history
-			-- and gF the builtin, while the builtin gf's cwd-based guess is always
-			-- wrong in a terminal buffer anyway
+			-- only gf: the builtin's cwd-based guess is wrong in a terminal; gF and <leader>gf stay as they are
 			vim.keymap.set("n", "gf", M.goto_file, {
 				buffer = ev.buf,
 				desc = "Goto file:line under cursor",

@@ -12,9 +12,7 @@ return {
 				{
 					event = "file_opened",
 					handler = function()
-						-- Neo-tree opens files via bufadd()+nvim_win_set_buf(), which
-						-- skips Vim's usual cleanup of the lone empty [No Name] buffer,
-						-- leaving it orphaned in the buffer list. Sweep it up.
+						-- neo-tree's bufadd()+win_set_buf() skips the usual wipe of the empty [No Name] buffer
 						for _, buf in ipairs(vim.api.nvim_list_bufs()) do
 							if
 								vim.api.nvim_buf_get_name(buf) == ""

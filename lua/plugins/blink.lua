@@ -1,8 +1,4 @@
--- Postfix triggers are labeled `.str`, and blink matches on that label. The dot
--- earns a word-boundary bonus over `strip`, and typing a lone `.` makes blink
--- guess a `.`-only keyword for those items, so snippets float above everything
--- that has no dot. Match the bare trigger instead; the label and insertText keep
--- the dot, and `snippets.score_offset` (-3) is left as the only penalty.
+-- postfix labels like `.str` won blink's ranking on the dot alone; match the bare trigger, keep the dot in the text
 local function strip_trigger_prefix(_, items)
 	for _, item in ipairs(items) do
 		local core = item.label and item.label:gsub("^[^%w_]+", "")
@@ -13,9 +9,30 @@ local function strip_trigger_prefix(_, items)
 	return items
 end
 
+local function docs_max_width()
+	return math.floor(vim.o.columns * 0.4)
+end
+
+local function docs_max_height()
+	return math.floor(vim.o.lines * 0.3)
+end
+
 return {
 	"saghen/blink.cmp",
 	lazy = false,
+	init = function()
+		-- blink only takes numbers and reads them from the window's config on each open
+		vim.api.nvim_create_autocmd("VimResized", {
+			group = vim.api.nvim_create_augroup("blink_docs_size", { clear = true }),
+			callback = function()
+				local docs = package.loaded["blink.cmp.completion.windows.documentation"]
+				if docs then
+					docs.win.config.max_width = docs_max_width()
+					docs.win.config.max_height = docs_max_height()
+				end
+			end,
+		})
+	end,
 	opts = {
 		-- Merged after LazyVim's kind icons. Filled letter = type, outline letter = member.
 		appearance = {
@@ -59,14 +76,15 @@ return {
 		cmdline = { enabled = false },
 		keymap = {
 			preset = "none",
-			["<C-j>"] = { "select_next" },
-			["<C-k>"] = { "select_prev" },
-			["<Down>"] = { "select_next" },
-			["<Up>"] = { "select_prev" },
+			-- fallback: without it blink swallows the key whenever the menu is closed
+			["<C-j>"] = { "select_next", "fallback" },
+			["<C-k>"] = { "select_prev", "fallback" },
+			["<Down>"] = { "select_next", "fallback" },
+			["<Up>"] = { "select_prev", "fallback" },
 			["<CR>"] = { "select_and_accept", "fallback" },
 			["<Tab>"] = {
 				function()
-					return LazyVim.cmp.map({ "snippet_forward", "ai_nes", "ai_accept" })()
+					return LazyVim.cmp.map({ "snippet_forward", "ai_nes", "flcc_accept", "ai_accept" })()
 				end,
 				"fallback",
 			},
@@ -163,8 +181,8 @@ return {
 				window = {
 					border = "none",
 					winblend = vim.g.neovide and 25 or 0,
-					max_width = math.floor(vim.o.columns * 0.4),
-					max_height = math.floor(vim.o.lines * 0.3),
+					max_width = docs_max_width(),
+					max_height = docs_max_height(),
 				},
 			},
 			ghost_text = { enabled = false },

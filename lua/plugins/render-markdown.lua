@@ -6,6 +6,7 @@ return {
 		},
 		init = function()
 			vim.api.nvim_create_autocmd("FileType", {
+				group = vim.api.nvim_create_augroup("render_markdown_preview", { clear = true }),
 				pattern = "markdown",
 				callback = function(ev)
 					local src = require("render-markdown.core.preview").get(ev.buf)

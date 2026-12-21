@@ -22,6 +22,7 @@ local function reindent(_, _, lines, callback)
 end
 
 vim.api.nvim_create_autocmd("FileType", {
+	group = vim.api.nvim_create_augroup("gleam_indent", { clear = true }),
 	pattern = "gleam",
 	callback = function()
 		vim.bo.expandtab = true

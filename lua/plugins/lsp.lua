@@ -17,12 +17,6 @@ return {
 						},
 					},
 				},
-				eslint = {
-					-- tsc already covers fixes; eslint's actions just duplicate the menu
-					on_init = function(client)
-						client.server_capabilities.codeActionProvider = false
-					end,
-				},
 				tsc = {
 					mason = false, -- use the TS 7 tsc already on PATH
 					cmd = { "tsc", "--lsp", "--stdio" },
@@ -39,7 +33,12 @@ return {
 						if deno_root and (not project_root or #deno_root >= #project_root) then
 							return
 						end
-						on_dir(project_root or vim.fn.getcwd())
+						-- rooting at $HOME would have tsc watch everything under it
+						local fallback = vim.fn.getcwd()
+						if fallback == vim.env.HOME then
+							fallback = vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr))
+						end
+						on_dir(project_root or fallback)
 					end,
 					-- tsc 7 only reads the js/ts, typescript, javascript and editor sections
 					settings = {
@@ -76,9 +75,10 @@ return {
 								return false
 							end
 							local ok, lines = pcall(vim.fn.readfile, dir .. "/" .. name)
-							return ok and vim.iter(lines):any(function(l)
-								return l:match("^%s*%[tool%.ty[%].]")
-							end)
+							return ok
+								and vim.iter(lines):any(function(l)
+									return l:match("^%s*%[tool%.ty[%].]")
+								end)
 						end, {
 							upward = true,
 							path = config.root_dir or vim.fn.getcwd(),

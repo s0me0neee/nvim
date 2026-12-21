@@ -8,5 +8,7 @@ foo.*
 data
 lua/plugins/project2.lua
 lazy-lock.json
+# FLCC server build output
+flcc/target/
 
 .DS_Store

@@ -1,0 +1,109 @@
+{
+  "profile": "optimized-v6",
+  "bridge": {
+    "host": "127.0.0.1",
+    "port": 8016
+  },
+  "hotload": true,
+  "models": {
+    "java": {
+      "model_id": "java-v2",
+      "version": "0.1.87-native-llama-bundle",
+      "dir": "~/.local/share/nvim/flcc/java",
+      "ext": "java",
+      "fim": false,
+      "max_len": 20,
+      "beams": 2,
+      "cum_prob": 0.999,
+      "download_url": "https://download.jetbrains.com/resources/ml/full-line/models/java-v2/0.1.87-native-llama-bundle/local-model-java-v2-0.1.87-native-llama-bundle.jar"
+    },
+    "python": {
+      "model_id": "python-v2",
+      "version": "0.1.198-native-llama-bundle",
+      "dir": "~/.local/share/nvim/flcc/python",
+      "ext": "py",
+      "fim": true,
+      "max_len": 20,
+      "beams": 5,
+      "cum_prob": 0.999,
+      "download_url": "https://download.jetbrains.com/resources/ml/full-line/models/python-v2/0.1.198-native-llama-bundle/local-model-python-v2-0.1.198-native-llama-bundle.jar"
+    },
+    "cpp": {
+      "model_id": "objectivec",
+      "version": "0.1.52-native-llama-bundle",
+      "dir": "~/.local/share/nvim/flcc/cpp",
+      "ext": "cpp",
+      "fim": true,
+      "max_len": 20,
+      "beams": 2,
+      "cum_prob": 0.999,
+      "download_url": "https://download.jetbrains.com/resources/ml/full-line/models/objectivec/0.1.52-native-llama-bundle/local-model-objectivec-0.1.52-native-llama-bundle.jar"
+    },
+    "rust": {
+      "model_id": "rust",
+      "version": "0.1.43-native-llama-bundle",
+      "dir": "~/.local/share/nvim/flcc/rust",
+      "ext": "rs",
+      "fim": true,
+      "max_len": 20,
+      "beams": 3,
+      "cum_prob": 0.999,
+      "download_url": "https://download.jetbrains.com/resources/ml/full-line/models/rust/0.1.43-native-llama-bundle/local-model-rust-0.1.43-native-llama-bundle.jar"
+    },
+    "javascript": {
+      "model_id": "ws",
+      "version": "0.1.43-native-llama-bundle",
+      "dir": "~/.local/share/nvim/flcc/ws",
+      "fim": true,
+      "max_len": 20,
+      "beams": 2,
+      "cum_prob": 0.999,
+      "ext": "js",
+      "download_url": "https://download.jetbrains.com/resources/ml/full-line/models/ws/0.1.43-native-llama-bundle/local-model-ws-0.1.43-native-llama-bundle.jar"
+    },
+    "javascriptreact": {
+      "model_id": "ws",
+      "version": "0.1.43-native-llama-bundle",
+      "dir": "~/.local/share/nvim/flcc/ws",
+      "fim": true,
+      "max_len": 20,
+      "beams": 2,
+      "cum_prob": 0.999,
+      "ext": "jsx",
+      "download_url": "https://download.jetbrains.com/resources/ml/full-line/models/ws/0.1.43-native-llama-bundle/local-model-ws-0.1.43-native-llama-bundle.jar"
+    },
+    "typescript": {
+      "model_id": "ws",
+      "version": "0.1.43-native-llama-bundle",
+      "dir": "~/.local/share/nvim/flcc/ws",
+      "fim": true,
+      "max_len": 20,
+      "beams": 2,
+      "cum_prob": 0.999,
+      "ext": "ts",
+      "download_url": "https://download.jetbrains.com/resources/ml/full-line/models/ws/0.1.43-native-llama-bundle/local-model-ws-0.1.43-native-llama-bundle.jar"
+    },
+    "typescriptreact": {
+      "model_id": "ws",
+      "version": "0.1.43-native-llama-bundle",
+      "dir": "~/.local/share/nvim/flcc/ws",
+      "fim": true,
+      "max_len": 20,
+      "beams": 2,
+      "cum_prob": 0.999,
+      "ext": "tsx",
+      "download_url": "https://download.jetbrains.com/resources/ml/full-line/models/ws/0.1.43-native-llama-bundle/local-model-ws-0.1.43-native-llama-bundle.jar"
+    },
+    "go": {
+      "model_id": "go",
+      "version": "0.1.42-native-llama-bundle",
+      "dir": "~/.local/share/nvim/flcc/go",
+      "ext": "go",
+      "fim": true,
+      "max_len": 20,
+      "beams": 2,
+      "cum_prob": 0.999,
+      "download_url": "https://download.jetbrains.com/resources/ml/full-line/models/go/0.1.42-native-llama-bundle/local-model-go-0.1.42-native-llama-bundle.jar"
+    }
+  }
+}

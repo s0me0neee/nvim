@@ -106,9 +106,13 @@ local function open(src)
 		buffer = src,
 		callback = function()
 			v.timer:stop()
-			v.timer:start(300, 0, vim.schedule_wrap(function()
-				render(src)
-			end))
+			v.timer:start(
+				300,
+				0,
+				vim.schedule_wrap(function()
+					render(src)
+				end)
+			)
 		end,
 	})
 	vim.api.nvim_create_autocmd("BufWinEnter", {
@@ -116,7 +120,14 @@ local function open(src)
 		buffer = pbuf,
 		callback = function()
 			-- image.nvim positions from the text area, so keep the gutter empty
-			for opt, val in pairs({ number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", statuscolumn = "", cursorline = false }) do
+			for opt, val in pairs({
+				number = false,
+				relativenumber = false,
+				signcolumn = "no",
+				foldcolumn = "0",
+				statuscolumn = "",
+				cursorline = false,
+			}) do
 				vim.api.nvim_set_option_value(opt, val, { scope = "local", win = 0 })
 			end
 			vim.schedule(function()

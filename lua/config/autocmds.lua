@@ -56,6 +56,7 @@ vim.api.nvim_create_autocmd("TextYankPost", {
 })
 
 vim.api.nvim_create_autocmd("FileType", {
+	group = vim.api.nvim_create_augroup("indent_spaces4", { clear = true }),
 	pattern = { "nim", "mermaid" },
 	callback = function()
 		vim.bo.expandtab = true
@@ -66,6 +67,7 @@ vim.api.nvim_create_autocmd("FileType", {
 })
 
 vim.api.nvim_create_autocmd("FileType", {
+	group = vim.api.nvim_create_augroup("rust_keys", { clear = true }),
 	pattern = "rust",
 	callback = function()
 		-- rustaceanvim isn't loaded in VS Code; rust-analyzer's extension covers these there
@@ -161,9 +163,7 @@ vim.api.nvim_create_autocmd("User", {
 	end,
 })
 
--- Force-kill every LSP client on exit. Neovim's graceful shutdown gives servers
--- only a short window; a busy rust-analyzer (mid-index) misses it and the
--- process orphans (survives `:q`).
+-- force-kill LSP clients on exit: a rust-analyzer busy indexing misses the graceful window and outlives nvim
 vim.api.nvim_create_autocmd("VimLeavePre", {
 	group = vim.api.nvim_create_augroup("lsp_force_exit", { clear = true }),
 	callback = function()

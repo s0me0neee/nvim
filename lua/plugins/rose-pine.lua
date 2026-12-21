@@ -12,11 +12,7 @@ return {
 					cursor_bg = "#000000",
 					cursor_fg = "#ffffff",
 				},
-				-- Deep rose-pine moon. Base #161829 keeps the near-black depth but
-				-- its hue is rotated back to 232deg, 40% of the way from the blue
-				-- slate toward stock moon's 246deg violet. Every accent is likewise
-				-- blended 40% toward its stock rose-pine value, keeping the light
-				-- pastel character: band 4.3:1 - 12.1:1, 2.83x spread.
+				-- deep moon: hue 232deg and every accent 40% toward stock moon (contrast 4.3:1-12.1:1)
 				moon = {
 					-- background ramp, hue 232 held across every step
 					_nc = "#121422",

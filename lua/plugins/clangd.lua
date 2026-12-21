@@ -7,7 +7,7 @@ return {
 			servers = {
 				clangd = {
 					-- applies only without compile_commands.json; Apple clangd ignores ~/.config/clangd
-					init_options = { fallbackFlags = { "-std=c23", "-Wall", "-Wextra" } },
+					init_options = { fallbackFlags = { "-Wall", "-Wextra" } },
 				},
 			},
 		},

@@ -62,9 +62,12 @@ return {
 				end, 100)
 			end)
 			mr.refresh(function()
-				for _, tool in ipairs(opts.ensure_installed) do
-					local p = mr.get_package(tool)
-					if not p:is_installed() and (keep_mason[tool] or not pkg_on_path(tool)) then
+				for _, tool in ipairs(opts.ensure_installed or {}) do
+					-- an unknown name (renamed in the registry) shouldn't stop the remaining installs
+					local ok, p = pcall(mr.get_package, tool)
+					if not ok then
+						vim.notify("mason: unknown package " .. tool, vim.log.levels.WARN)
+					elseif not p:is_installed() and (keep_mason[tool] or not pkg_on_path(tool)) then
 						p:install()
 					end
 				end

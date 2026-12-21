@@ -3,7 +3,6 @@ return {
 		"eero-lehtinen/oklch-color-picker.nvim",
 		event = "VeryLazy",
 		keys = {
-			-- One handed keymap recommended, you will be using the mouse
 			{
 				"<leader>cq",
 				function()

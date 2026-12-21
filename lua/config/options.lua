@@ -1,10 +1,12 @@
 -- Default options that are always set: https://github.com/LazyVim/LazyVim/blob/main/lua/lazyvim/config/options.lua
-vim.opt.expandtab = false
 vim.opt.tabstop = 4
 vim.opt.shiftwidth = 4
 vim.opt.softtabstop = 4
 vim.opt.swapfile = false
-vim.opt.cursorline = false
+-- highlight only the current line number, not the whole line
+vim.opt.cursorline = true
+vim.opt.cursorlineopt = "number"
+vim.opt.scrolloff = 3
 vim.opt.background = "dark"
 
 vim.g.lazyvim_python_lsp = "ty"
@@ -35,13 +37,16 @@ if vim.g.neovide then
 	vim.g.neovide_padding_top = 3
 	vim.o.linespace = 6
 	-- linespace is grid-wide; the braille dashboard art needs it at 0 to stay contiguous
+	local neovide = vim.api.nvim_create_augroup("neovide_options", { clear = true })
 	vim.api.nvim_create_autocmd({ "FileType", "BufEnter" }, {
+		group = neovide,
 		callback = function()
 			vim.o.linespace = vim.bo.filetype == "snacks_dashboard" and 0 or 6
 		end,
 	})
 	-- Neovide blends Normal's bg at neovide_normal_opacity even when cleared, so make it a neutral black (transparent.lua excludes Normal)
 	vim.api.nvim_create_autocmd("User", {
+		group = neovide,
 		pattern = "TransparentClear",
 		callback = function()
 			local normal = vim.api.nvim_get_hl(0, { name = "Normal" })
