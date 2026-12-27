@@ -20,6 +20,25 @@ if not vim.env.PATH:find(bun_bin, 1, true) then
 	vim.env.PATH = bun_bin .. ":" .. vim.env.PATH
 end
 
+-- without win32yank, nvim pastes via Get-Clipboard, whose CRLF output leaves ^M on every line;
+-- strip the CRs, and write raw UTF-8 so non-ASCII text skips the console codepage
+if vim.fn.has("win32") == 1 and vim.g.clipboard == nil and vim.fn.executable("win32yank.exe") == 0 then
+	local paste = {
+		"powershell",
+		"-NoProfile",
+		"-NoLogo",
+		"-Command",
+		"$b = [Text.Encoding]::UTF8.GetBytes(([string](Get-Clipboard -Raw)).Replace([string][char]13, '')); "
+			.. "[Console]::OpenStandardOutput().Write($b, 0, $b.Length)",
+	}
+	vim.g.clipboard = {
+		name = "clip (no CR)",
+		copy = { ["+"] = { "clip" }, ["*"] = { "clip" } },
+		paste = { ["+"] = paste, ["*"] = paste },
+		cache_enabled = 0,
+	}
+end
+
 --require("vim._core.ui2").enable({})
 
 if vim.g.neovide then
