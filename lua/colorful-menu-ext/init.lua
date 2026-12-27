@@ -1,15 +1,16 @@
--- tsc/ty rendering for colorful-menu.nvim without patching it; other servers go to colorful-menu
+-- tsc/ty/clangd rendering for colorful-menu.nvim without patching it; other servers go to colorful-menu
 local cm = require("colorful-menu")
 local utils = require("colorful-menu.utils")
 local resolve = require("colorful-menu-ext.resolve")
 
 local M = {}
 
-local RENDERERS = { tsc = "tsc", tsgo = "tsc", ty = "ty" }
+local RENDERERS = { tsc = "tsc", tsgo = "tsc", ty = "ty", clangd = "clangd" }
 
 local DEFAULTS = {
 	tsc = { extra_info_hl = "@comment", align_type_to_right = true, resolve_signatures = true },
 	ty = { extra_info_hl = "@comment", align_type_to_right = true },
+	clangd = { extra_info_hl = "@comment", align_type_to_right = true, import_dot_hl = "@comment" },
 }
 
 -- options live in colorful-menu's setup({ ls = { tsc = ..., ty = ... } }), which keeps unknown keys

@@ -33,6 +33,8 @@ local function wrap(name)
 		trig = "." .. name,
 		name = "." .. name,
 		dscr = name .. "(…)",
+		-- a generated docstring would call the function node with a fake env, where LS_TSMATCH is a string
+		docstring = "",
 		matchTSNode = matcher.find_topmost_types(atom),
 		reparseBuffer = "live",
 	}, {
