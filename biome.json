@@ -1,0 +1,21 @@
+{
+  "formatter": {
+    "indentStyle": "tab",
+    "formatWithErrors": true
+  },
+  "linter": {
+    "rules": {
+      "style": {
+        "useConst": {
+          "level": "warn",
+          "fix": "none"
+        }
+      }
+    }
+  },
+  "javascript": {
+    "formatter": {
+      "semicolons": "asNeeded"
+    }
+  }
+}
