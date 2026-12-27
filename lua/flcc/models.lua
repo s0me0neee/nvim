@@ -368,13 +368,11 @@ local function run_downloads(list, restart_after)
 			state.message = ("unpacking %s (%d/%d)"):format(m.label, i, #list)
 			ui.progress("download", state.message)
 			draw()
-			-- -j drops the jar's versioned folder; unzip checks each file's CRC while extracting
-			local patterns = vim.tbl_map(function(n)
-				return "*" .. n
-			end, MODEL_FILES)
+			-- -j drops the jar's versioned folder; unzip checks each file's CRC while extracting.
+			-- no name patterns: on Windows, MSYS2/Git unzip does not match * across /, and expands it against the cwd
 			run(
 				j,
-				vim.list_extend({ "unzip", "-qoj", jar }, vim.list_extend(patterns, { "-d", ex })),
+				{ "unzip", "-qoj", jar, "-d", ex },
 				function(uok, uerr)
 					if not uok then
 						return fail(("unzip failed for %s: %s"):format(m.label, uerr))
