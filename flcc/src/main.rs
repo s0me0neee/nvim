@@ -1,4 +1,5 @@
 // HTTP completion server: /health and /complete, one loaded model at a time, flcc.json hot reload.
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -26,16 +27,23 @@ struct Args {
     /// exit when stdin closes, so the parent's death takes the server down too
     #[arg(long, env = "FLCC_EXIT_ON_STDIN_EOF", value_parser = BoolishValueParser::new(), default_value_t = false)]
     exit_on_stdin_eof: bool,
-    #[arg(long, env = "FLCC_THREADS", default_value_t = 4)]
+    #[arg(long, env = "FLCC_THREADS", default_value_t = default_threads())]
     threads: i32,
     /// run the model on the CPU even when a GPU backend is compiled in
     #[arg(long, env = "FLCC_CPU", value_parser = BoolishValueParser::new(), default_value_t = false)]
     cpu: bool,
 }
 
+// half the logical cores is about the physical ones; past 8 this small model stops scaling
+fn default_threads() -> i32 {
+    std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(4, 8) as i32)
+}
+
 struct Shared {
     cfg: Mutex<Config>,
     active: Mutex<Option<String>>,
+    // newest request number per client; a client's older requests are abandoned
+    latest: Mutex<HashMap<String, u64>>,
 }
 
 enum Msg {
@@ -50,7 +58,14 @@ struct Job {
     prefix: String,
     suffix: String,
     filename: String,
+    // empty: never superseded
+    client: String,
+    seq: u64,
     reply: Sender<Result<Value>>,
+}
+
+fn superseded(shared: &Shared, job: &Job) -> bool {
+    !job.client.is_empty() && shared.latest.lock().unwrap().get(&job.client).is_some_and(|&n| n > job.seq)
 }
 
 fn main() {
@@ -68,7 +83,7 @@ fn run(args: Args) -> Result<()> {
     let cfg = config::load(&config_path)?;
     let port = args.port.or(cfg.bridge.port).unwrap_or(8016);
     let (host, hotload) = (cfg.bridge.host.clone(), cfg.hotload);
-    let shared = Arc::new(Shared { cfg: Mutex::new(cfg), active: Mutex::new(None) });
+    let shared = Arc::new(Shared { cfg: Mutex::new(cfg), active: Mutex::new(None), latest: Mutex::new(HashMap::new()) });
 
     llama_cpp_2::send_logs_to_tracing(llama_cpp_2::LogOptions::default().with_logs_enabled(false));
     let backend = LlamaBackend::init().context("initializing llama.cpp")?;
@@ -120,7 +135,7 @@ fn handle(mut request: tiny_http::Request, shared: &Shared, tx: &Sender<Msg>, po
     let t0 = Instant::now();
     let result = match request.url() {
         "/health" => Ok(health(shared, port)),
-        "/complete" => complete(&mut request, tx, t0),
+        "/complete" => complete(&mut request, shared, tx, t0),
         _ => Err(anyhow!("not found")),
     };
     let (code, body) = match result {
@@ -145,18 +160,29 @@ fn health(shared: &Shared, port: u16) -> Value {
     })
 }
 
-fn complete(request: &mut tiny_http::Request, tx: &Sender<Msg>, t0: Instant) -> Result<Value> {
+fn complete(request: &mut tiny_http::Request, shared: &Shared, tx: &Sender<Msg>, t0: Instant) -> Result<Value> {
     let mut body = String::new();
     request.as_reader().read_to_string(&mut body)?;
     let req: Value = serde_json::from_str(&body).context("request body is not JSON")?;
     let field = |k: &str| req.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let (reply, wait) = mpsc::channel();
     let language = req.get("language").and_then(Value::as_str).unwrap_or("java");
+    let client = field("client");
+    let seq = if client.is_empty() {
+        0
+    } else {
+        let mut latest = shared.latest.lock().unwrap();
+        let n = latest.entry(client.clone()).or_default();
+        *n += 1;
+        *n
+    };
     let job = Job {
         language: config::normalize_language(language),
         prefix: field("prefix"),
         suffix: field("suffix"),
         filename: field("filename"),
+        client,
+        seq,
         reply,
     };
     tx.send(Msg::Complete(job)).map_err(|_| anyhow!("engine thread is gone"))?;
@@ -165,15 +191,18 @@ fn complete(request: &mut tiny_http::Request, tx: &Sender<Msg>, t0: Instant) -> 
     Ok(out)
 }
 
+// modification time and size of each model file
+type FileStamps = Vec<Option<(SystemTime, u64)>>;
+
 // a load that failed for these settings and files; retried only once either changes
 struct LoadFailure {
     cfg: ModelCfg,
-    files: Vec<Option<SystemTime>>,
+    files: FileStamps,
     error: String,
 }
 
-fn model_files(cfg: &ModelCfg) -> Vec<Option<SystemTime>> {
-    ["flcc.model", "flcc.bpe"].iter().map(|f| std::fs::metadata(cfg.dir.join(f)).and_then(|m| m.modified()).ok()).collect()
+fn model_files(cfg: &ModelCfg) -> FileStamps {
+    ["flcc.model", "flcc.bpe"].iter().map(|f| std::fs::metadata(cfg.dir.join(f)).and_then(|m| Ok((m.modified()?, m.len()))).ok()).collect()
 }
 
 fn engine_loop(backend: &LlamaBackend, shared: &Shared, rx: &Receiver<Msg>, threads: i32, gpu: bool) -> Option<Sender<()>> {
@@ -199,7 +228,7 @@ fn engine_loop(backend: &LlamaBackend, shared: &Shared, rx: &Receiver<Msg>, thre
             let _ = job.reply.send(Err(anyhow!("{} (fix the model or flcc.json to retry)", f.error)));
             continue;
         }
-        match serve_language(backend, shared, rx, job, &cfg, threads, gpu) {
+        match serve_language(backend, shared, rx, job, &cfg, &files, threads, gpu) {
             Ok(next) => pending = next,
             Err(error) => {
                 failures.retain(|f| !config::same_model(&f.cfg, &cfg));
@@ -218,7 +247,17 @@ fn load_failed(language: &str, job: Job, e: anyhow::Error) -> String {
 
 // keeps one model loaded and answers requests for every language that shares it;
 // returns the message it can't handle with this model, or the load error
-fn serve_language(backend: &LlamaBackend, shared: &Shared, rx: &Receiver<Msg>, first: Job, cfg: &ModelCfg, threads: i32, gpu: bool) -> std::result::Result<Option<Msg>, String> {
+#[allow(clippy::too_many_arguments)]
+fn serve_language(
+    backend: &LlamaBackend,
+    shared: &Shared,
+    rx: &Receiver<Msg>,
+    first: Job,
+    cfg: &ModelCfg,
+    files: &FileStamps,
+    threads: i32,
+    gpu: bool,
+) -> std::result::Result<Option<Msg>, String> {
     let mut language = first.language.clone();
     let t0 = Instant::now();
     // nvim turns these lines into progress UI
@@ -255,7 +294,10 @@ fn serve_language(backend: &LlamaBackend, shared: &Shared, rx: &Receiver<Msg>, f
         }
         let params = generate::Params { ext: job_cfg.ext.clone(), fim: job_cfg.fim, max_len: job_cfg.max_len, beams: job_cfg.beams, cum_prob: job_cfg.cum_prob };
         let t = Instant::now();
-        let result = generate::complete(&mut session, &mut lang, &params, &job.prefix, &job.suffix, &job.filename).map(|(scored, stats)| {
+        let result = generate::complete(&mut session, &mut lang, &params, &job.prefix, &job.suffix, &job.filename, &|| superseded(shared, &job)).map(|done| {
+            let Some((scored, stats)) = done else {
+                return json!({ "language": language, "superseded": true, "candidates": [], "scores": [] });
+            };
             let (candidates, scores): (Vec<String>, Vec<f64>) = scored.into_iter().unzip();
             json!({
                 "language": language,
@@ -279,6 +321,8 @@ fn serve_language(backend: &LlamaBackend, shared: &Shared, rx: &Receiver<Msg>, f
                 Ok(Msg::ConfigChanged) => continue,
                 Ok(msg @ Msg::Shutdown(_)) => return unload(&language, Some(msg)),
                 Ok(Msg::Complete(next)) => match compatible(&next.language) {
+                    // an installed update replaced the files: load them instead of serving the old weights
+                    Some(_) if model_files(cfg) != *files => return unload(&language, Some(Msg::Complete(next))),
                     Some(c) => {
                         job_cfg = c;
                         job = next;

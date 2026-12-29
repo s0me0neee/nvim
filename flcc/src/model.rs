@@ -26,6 +26,10 @@ pub struct Session<'m> {
 }
 
 pub fn load_model(backend: &LlamaBackend, path: &Path, gpu: bool) -> Result<LlamaModel> {
+    // llama.cpp only reports a null result for this
+    if !path.is_file() {
+        bail!("{} is missing; install it with :FlccModels", path.display());
+    }
     let params = LlamaModelParams::default().with_n_gpu_layers(if gpu { 999 } else { 0 });
     LlamaModel::load_from_file(backend, path, &params).with_context(|| format!("loading {}", path.display()))
 }
@@ -61,8 +65,9 @@ pub fn new_session<'m>(backend: &LlamaBackend, model: &'m LlamaModel, max_beams:
     })
 }
 
-// evaluates the prompt into sequence 0 and returns the last position's logits and how many tokens were reused
-pub fn prefill(s: &mut Session, tokens: &[u32]) -> Result<(Vec<f32>, usize)> {
+// evaluates the prompt into sequence 0 and returns the last position's logits and how many tokens were reused;
+// None when cancelled between batches, keeping what was evaluated for the next prompt
+pub fn prefill(s: &mut Session, tokens: &[u32], cancelled: &dyn Fn() -> bool) -> Result<Option<(Vec<f32>, usize)>> {
     if tokens.is_empty() {
         bail!("empty prompt");
     }
@@ -79,20 +84,27 @@ pub fn prefill(s: &mut Session, tokens: &[u32]) -> Result<(Vec<f32>, usize)> {
         s.ctx.clear_kv_cache();
         keep = 0;
     }
-    s.cached.clear();
+    s.cached.truncate(keep);
     for (start, chunk) in tokens[keep..].chunks(N_BATCH).enumerate().map(|(i, c)| (keep + i * N_BATCH, c)) {
+        if cancelled() {
+            return Ok(None);
+        }
         s.batch.clear();
         for (i, &t) in chunk.iter().enumerate() {
             let pos = start + i;
             s.batch.add(LlamaToken(t as i32), pos as i32, &[0], pos == tokens.len() - 1)?;
         }
-        s.ctx.decode(&mut s.batch).context("llama.cpp decode (prompt)")?;
+        if let Err(e) = s.ctx.decode(&mut s.batch) {
+            // the KV cells of a failed batch are undefined
+            s.cached.clear();
+            return Err(e).context("llama.cpp decode (prompt)");
+        }
+        s.cached.extend_from_slice(chunk);
     }
-    s.cached.extend_from_slice(tokens);
     s.beams = 1;
     s.pos = tokens.len() as i32;
     let last = s.batch.n_tokens() - 1;
-    Ok((s.ctx.get_logits_ith(last)[..s.n_vocab].to_vec(), keep))
+    Ok(Some((s.ctx.get_logits_ith(last)[..s.n_vocab].to_vec(), keep)))
 }
 
 // beam k continues the beam sort_mask[k] and appends tokens[k]; returns one logits row per beam

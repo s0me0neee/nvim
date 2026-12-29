@@ -43,6 +43,10 @@ vim.api.nvim_create_user_command("FlccRestart", function()
 	require("flcc").restart()
 end, { desc = "Restart this nvim's FLCC server" })
 
+vim.api.nvim_create_user_command("FlccBuild", function()
+	require("flcc").build()
+end, { desc = "Compile the FLCC server and restart it" })
+
 vim.api.nvim_create_user_command("FlccStatus", function()
 	require("flcc.status").toggle()
 end, { desc = "Toggle the FLCC status panel" })

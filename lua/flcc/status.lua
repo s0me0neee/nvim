@@ -4,99 +4,35 @@ local M = {}
 local ns = vim.api.nvim_create_namespace("flcc_status")
 local WIDTH = 92
 local win, timer
-
-local state_hl = {
-	ready = "DiagnosticOk",
-	building = "DiagnosticWarn",
-	starting = "DiagnosticWarn",
-	error = "DiagnosticError",
-	stopped = "Comment",
-}
+local panel = require("flcc.panel")
+local fit = panel.fit
 
 local function clock(t)
 	return os.date("%H:%M:%S", t)
-end
-
-local function duration(seconds)
-	if seconds < 60 then
-		return seconds .. "s"
-	elseif seconds < 3600 then
-		return ("%dm%02ds"):format(math.floor(seconds / 60), seconds % 60)
-	end
-	return ("%dh%02dm"):format(math.floor(seconds / 3600), math.floor(seconds % 3600 / 60))
 end
 
 local function ms(v)
 	return v and ("%d ms"):format(math.floor(v + 0.5)) or "-"
 end
 
--- pads or truncates to n display cells, always leaving the last one blank as a column gap
-local function fit(s, n)
-	s = tostring(s or ""):gsub("\n", "⏎")
-	if vim.fn.strdisplaywidth(s) > n - 1 then
-		s = vim.fn.strcharpart(s, 0, n - 2) .. "…"
-	end
-	return s .. (" "):rep(n - vim.fn.strdisplaywidth(s))
-end
-
-local function home(path)
-	return path and vim.fn.fnamemodify(path, ":~") or "-"
-end
-
--- builds lines plus highlight spans {line, col_start, col_end, group}
 local function render(st)
-	local lines, hls = {}, {}
+	local page = panel.new_page(math.min(WIDTH, vim.o.columns - 2))
 	local function add(text, spans)
-		lines[#lines + 1] = text
-		for _, s in ipairs(spans or {}) do
-			hls[#hls + 1] = { #lines - 1, s[1], s[2], s[3] }
-		end
+		panel.add(page, text, spans)
 	end
-	local function heading(text)
-		add("")
-		add(" " .. text, { { 1, 1 + #text, "Title" } })
-	end
-	local function field(label, value, value_hl)
-		local prefix = " " .. fit(label, 10)
-		add(prefix .. value, { { 0, #prefix, "Comment" }, value_hl and { #prefix, #prefix + #value, value_hl } or nil })
-	end
-
-	local status = "● " .. st.state
-	local extra = {}
-	if st.pid then
-		extra[#extra + 1] = "pid " .. st.pid
-	end
-	if st.port then
-		extra[#extra + 1] = "port " .. st.port
-	end
-	if st.started then
-		extra[#extra + 1] = "up " .. duration(os.time() - st.started)
-	end
-	if not st.managed then
-		extra[#extra + 1] = "external endpoint"
-	end
-	local prefix = " " .. fit("Server", 10)
-	add(prefix .. status .. "   " .. table.concat(extra, "  "), {
-		{ 0, #prefix, "Comment" },
-		{ #prefix, #prefix + #status, state_hl[st.state] or "Normal" },
-	})
+	panel.server(page, st)
 	local model = st.loading and (st.loading .. " (loading…)") or st.active or "none"
 	if st.active and st.models[st.active] then
 		local m = st.models[st.active]
 		model = ("%s  %s %s"):format(st.active, m.model_id or "?", m.version or "")
 	end
-	field("Model", model, st.loading and "DiagnosticWarn" or nil)
-	field("Profile", st.profile or "-")
-	field("Config", home(st.config))
-	field("Log", home(st.log))
-	if st.config_error then
-		field("Problem", st.config_error, "DiagnosticWarn")
-	end
-	if st.error and st.state == "error" then
-		field("Error", (st.error:gsub("\n.*", "")), "DiagnosticError")
-	end
+	panel.field(page, "Model", model, st.loading and "DiagnosticWarn" or nil)
+	panel.field(page, "Profile", st.profile or "-")
+	panel.field(page, "Config", panel.home(st.config))
+	panel.field(page, "Log", panel.home(st.log))
+	panel.errors(page, st)
 
-	heading("Languages")
+	panel.heading(page, "Languages")
 	local by_lang = {}
 	for ft, lang in pairs(st.filetypes) do
 		by_lang[lang] = by_lang[lang] or {}
@@ -127,7 +63,7 @@ local function render(st)
 		add(row, lang == st.active and { { 0, #row, "DiagnosticOk" } } or nil)
 	end
 
-	heading("Recent requests")
+	panel.heading(page, "Recent requests")
 	if #st.history == 0 then
 		add("   none yet", { { 0, 14, "Comment" } })
 	else
@@ -163,7 +99,7 @@ local function render(st)
 		end
 	end
 
-	heading("Events")
+	panel.heading(page, "Events")
 	if #st.events == 0 then
 		add("   none yet", { { 0, 14, "Comment" } })
 	end
@@ -172,27 +108,14 @@ local function render(st)
 		add(t .. e.text, { { 0, #t, "Comment" } })
 	end
 	add("")
-	return lines, hls
+	return page
 end
 
 local function draw()
 	if not (win and win:valid()) then
 		return
 	end
-	local lines, hls = render(require("flcc").status())
-	local buf = win.buf
-	vim.bo[buf].modifiable = true
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-	vim.bo[buf].modifiable = false
-	vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-	for _, h in ipairs(hls) do
-		pcall(vim.api.nvim_buf_set_extmark, buf, ns, h[1], h[2], { end_col = h[3], hl_group = h[4] })
-	end
-	local height = math.min(#lines, vim.o.lines - 6)
-	if vim.api.nvim_win_get_height(win.win) ~= height then
-		win.opts.height = height
-		win:update()
-	end
+	panel.paint(win, ns, render(require("flcc").status()))
 end
 
 function M.close()
@@ -220,7 +143,7 @@ function M.open()
 		border = "rounded",
 		title = " FLCC ",
 		title_pos = "center",
-		footer = " q close · r restart server · R reload config ",
+		footer = " b compile server · r restart server · R reload config · q close ",
 		footer_pos = "center",
 		enter = true,
 		backdrop = false,
@@ -230,6 +153,10 @@ function M.open()
 		keys = {
 			q = M.close,
 			["<Esc>"] = M.close,
+			b = function()
+				flcc.build()
+				draw()
+			end,
 			r = function()
 				flcc.restart()
 				draw()

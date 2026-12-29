@@ -38,7 +38,7 @@ fn main() -> anyhow::Result<()> {
             for c in &cases {
                 let tokens: Vec<u32> = serde_json::from_value(c["tokens"].clone())?;
                 let t0 = std::time::Instant::now();
-                let (logits, reused) = flcc::model::prefill(&mut s, &tokens)?;
+                let (logits, reused) = flcc::model::prefill(&mut s, &tokens, &|| false)?.expect("never cancelled");
                 let ms = t0.elapsed().as_secs_f64() * 1e3;
                 let mut idx: Vec<usize> = (0..logits.len()).collect();
                 idx.sort_by(|&a, &b| logits[b].total_cmp(&logits[a]));
@@ -63,7 +63,7 @@ fn main() -> anyhow::Result<()> {
             let mut out = Vec::new();
             for c in &cases {
                 let t0 = std::time::Instant::now();
-                let (cands, st) = flcc::generate::complete(&mut s, &mut lang, &p, c["prefix"].as_str().unwrap(), c["suffix"].as_str().unwrap(), c["filename"].as_str().unwrap_or("/tmp/Test"))?;
+                let (cands, st) = flcc::generate::complete(&mut s, &mut lang, &p, c["prefix"].as_str().unwrap(), c["suffix"].as_str().unwrap(), c["filename"].as_str().unwrap_or("/tmp/Test"), &|| false)?.expect("never cancelled");
                 eprintln!("{:.1}ms prompt={} reused={}", t0.elapsed().as_secs_f64() * 1e3, st.prompt_tokens, st.reused_tokens);
                 out.push(json!(cands.iter().map(|c| &c.0).collect::<Vec<_>>()));
             }

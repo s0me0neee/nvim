@@ -28,6 +28,8 @@ local file_mtime = nil
 local host = "127.0.0.1"
 -- why flcc.json couldn't be used; nil when it loaded fine
 local config_error = nil
+-- setup() was given an endpoint, which flcc.json's bridge must not override
+local endpoint_set = false
 local ui = require("flcc.ui")
 
 local function mtime(path)
@@ -47,11 +49,12 @@ local function config_failed(msg)
 end
 
 local function read_file_config()
+	-- first, so a missing or broken file is not read again on every keystroke
+	file_mtime = mtime(config_path)
 	local f = io.open(config_path, "r")
 	if not f then
 		return config_failed("no config at " .. config_path)
 	end
-	file_mtime = mtime(config_path)
 	local content = f:read("*a")
 	f:close()
 	local ok, data = pcall(vim.json.decode, content)
@@ -67,7 +70,7 @@ local function read_file_config()
 	end
 	if type(data.bridge) == "table" then
 		host = data.bridge.host or host
-		if data.bridge.port then
+		if data.bridge.port and not endpoint_set then
 			cfg.endpoint = "http://" .. host .. ":" .. data.bridge.port
 		end
 	end
@@ -86,8 +89,9 @@ end
 
 -- Managed server -------------------------------------------------------------
 
+local is_win = vim.fn.has("win32") == 1
 local crate_dir = vim.fn.stdpath("config") .. "/flcc"
-local binary = crate_dir .. "/target/release/flcc" .. (vim.fn.has("win32") == 1 and ".exe" or "")
+local binary = crate_dir .. "/target/release/flcc" .. (is_win and ".exe" or "")
 local server =
 	{ proc = nil, port = nil, err = nil, waiters = {}, logs = nil, active = nil, loading = nil, started = nil }
 -- short rolling logs for the status panel
@@ -113,7 +117,7 @@ local function on_line(line)
 	end
 	local loaded, ms = line:match("^HOTLOAD language=(%S+) .*load_ms=([%d.]+)")
 	if loaded then
-		server.loading, server.active = nil, loaded
+		server.loading, server.active, server.load_error = nil, loaded, nil
 		local text = ("%s loaded in %d ms"):format(loaded, tonumber(ms))
 		event(text)
 		ui.finish("load", text)
@@ -122,6 +126,7 @@ local function on_line(line)
 	local failed, err = line:match("^LOAD_FAILED language=(%S+) error=(.*)")
 	if failed then
 		server.loading = nil
+		server.load_error = { language = failed, text = err }
 		event(failed .. " failed to load")
 		ui.fail("load", ("loading %s failed: %s"):format(failed, err))
 		return
@@ -163,7 +168,8 @@ local function log_paths()
 			os.remove(dir .. "/" .. name)
 		end
 	end
-	return { server = ("%s/server-%d.log"):format(dir, vim.fn.getpid()) }
+	local pid = vim.fn.getpid()
+	return { server = ("%s/server-%d.log"):format(dir, pid), build = ("%s/build-%d.log"):format(dir, pid) }
 end
 
 local function newest_source()
@@ -235,6 +241,9 @@ local function spawn()
 			end
 			partial = partial .. data
 			for line in partial:gmatch("([^\n]*)\n") do
+				if not server.port and line ~= "" then
+					id.output = (id.output or "") .. "\n" .. line
+				end
 				local port = not server.port and tonumber(line:match("^FLCC_READY port=(%d+)"))
 				if port then
 					-- set right away: a blocking caller may be in vim.wait for it
@@ -277,10 +286,10 @@ local function spawn()
 		local was_ready = server.port ~= nil
 		server.proc, server.port, server.active, server.loading, server.started = nil, nil, nil, nil, nil
 		if not was_ready then
-			server.err = server.timed_out
+			server.err = id.timed_out
 					and ("FLCC server not ready after %ds, killed (see %s)"):format(cfg.start_timeout, logs.server)
 				or ("FLCC server exited before it was ready (code %d, see %s)"):format(res.code, logs.server)
-			server.timed_out = nil
+			server.err = server.err .. (id.output or "")
 			server.failed = failure_stamp()
 			flush_waiters(server.err)
 		end
@@ -309,10 +318,115 @@ local function spawn()
 	-- a server that never reports ready would otherwise hold every waiting request forever
 	vim.defer_fn(function()
 		if server.id == id and not server.port and server.proc == proc then
-			server.timed_out = true
+			id.timed_out = true
 			pcall(proc.kill, proc, "sigkill")
 		end
 	end, cfg.start_timeout * 1000)
+end
+
+-- stops the process but keeps waiting requests, which a restart then serves
+local function stop_server()
+	local proc = server.proc
+	if not proc then
+		return
+	end
+	server.proc, server.port, server.id = nil, nil, nil
+	server.active, server.loading, server.started = nil, nil, nil
+	-- EOF on stdin makes the server free the model and exit; wait() SIGKILLs it if that takes over 2s
+	pcall(proc.write, proc, nil)
+	pcall(proc.wait, proc, 2000)
+	if server.logs then
+		os.remove(server.logs.server)
+	end
+	ui.finish("start")
+	ui.finish("load")
+	event("server stopped")
+end
+
+local function build_failed(msg)
+	server.building = false
+	server.build_error = msg
+	event("build failed")
+	ui.fail("build", msg)
+	if needs_build() then
+		server.err, server.failed = msg, failure_stamp()
+		flush_waiters(msg)
+	elseif not server.proc and #server.waiters > 0 then
+		-- a manual rebuild failed, but the existing binary is still good
+		spawn()
+	end
+end
+
+-- compiles the crate, then (re)starts the server on the new binary; a running one keeps serving meanwhile
+local function build()
+	server.logs = server.logs or log_paths()
+	if is_win then
+		-- Windows can't replace a running exe
+		stop_server()
+	end
+	server.building, server.build_error, server.build_line = true, nil, nil
+	server.build_started = os.time()
+	local t0 = vim.uv.hrtime()
+	-- the first build compiles llama.cpp and takes minutes; later ones only relink
+	ui.progress("build", "cargo build --release")
+	-- --target-dir: a CARGO_TARGET_DIR or cargo config would put the binary where spawn() doesn't look
+	local args = {
+		cargo(),
+		"build",
+		"--release",
+		"--manifest-path",
+		crate_dir .. "/Cargo.toml",
+		"--target-dir",
+		crate_dir .. "/target",
+	}
+	local output = {}
+	local function collect(_, data)
+		if not data then
+			return
+		end
+		output[#output + 1] = data
+		local line = data:match("([^\n]+)%s*$")
+		if line then
+			server.build_line = vim.trim(line)
+			vim.schedule(function()
+				if server.building then
+					ui.progress("build", server.build_line)
+				end
+			end)
+		end
+	end
+	local ok, err = pcall(vim.system, args, { stdout = collect, stderr = collect }, function(res)
+		vim.schedule(function()
+			local text = vim.trim(table.concat(output))
+			local fh = io.open(server.logs.build, "w")
+			if fh then
+				fh:write(text, "\n")
+				fh:close()
+			end
+			if res.code ~= 0 then
+				local lines = vim.split(text, "\n")
+				build_failed(
+					("server build failed (full log: %s):\n"):format(server.logs.build)
+						.. table.concat(vim.list_slice(lines, math.max(1, #lines - 15)), "\n")
+				)
+				return
+			end
+			server.building, server.err, server.failed = false, nil, nil
+			-- cargo skips relinking when only mtimes changed; without this the binary would look stale forever
+			local now = os.time()
+			vim.uv.fs_utime(binary, now, now)
+			local done = ("built in %.1f s"):format((vim.uv.hrtime() - t0) / 1e9)
+			event(done)
+			ui.finish("build", done)
+			if cfg.manage_server then
+				stop_server()
+				spawn()
+			end
+		end)
+	end)
+	if not ok then
+		build_failed("could not run cargo, is Rust installed? " .. tostring(err))
+	end
 end
 
 local function start()
@@ -325,40 +439,10 @@ local function start()
 	end
 	server.err, server.failed = nil, nil
 	server.logs = server.logs or log_paths()
-	if not needs_build() then
+	if needs_build() then
+		build()
+	else
 		spawn()
-		return
-	end
-	-- the first build compiles llama.cpp and takes minutes; later ones only relink
-	server.building = true
-	local t0 = vim.uv.hrtime()
-	ui.progress("build", "cargo build --release")
-	local args = { cargo(), "build", "--release", "--manifest-path", crate_dir .. "/Cargo.toml" }
-	local ok, err = pcall(vim.system, args, { text = true }, function(res)
-		vim.schedule(function()
-			server.building = false
-			if res.code ~= 0 then
-				local lines = vim.split(vim.trim((res.stderr or "") .. (res.stdout or "")), "\n")
-				server.err = "server build failed:\n"
-					.. table.concat(vim.list_slice(lines, math.max(1, #lines - 15)), "\n")
-				server.failed = failure_stamp()
-				event("build failed")
-				ui.fail("build", server.err)
-				flush_waiters(server.err)
-			else
-				local text = ("built in %.1f s"):format((vim.uv.hrtime() - t0) / 1e9)
-				event(text)
-				ui.finish("build", text)
-				spawn()
-			end
-		end)
-	end)
-	if not ok then
-		server.building = false
-		server.err = "could not run cargo: " .. tostring(err)
-		server.failed = failure_stamp()
-		ui.fail("build", server.err)
-		flush_waiters(server.err)
 	end
 end
 
@@ -396,27 +480,35 @@ local function ensure_server(callback)
 end
 
 function M.stop()
-	local proc = server.proc
-	if not proc then
-		return
-	end
-	server.proc, server.port, server.id = nil, nil, nil
-	server.active, server.loading, server.started = nil, nil, nil
-	-- EOF on stdin makes the server free the model and exit; wait() SIGKILLs it if that takes over 2s
-	pcall(proc.write, proc, nil)
-	pcall(proc.wait, proc, 2000)
-	if server.logs then
-		os.remove(server.logs.server)
-	end
-	ui.finish("start")
-	ui.finish("load")
-	event("server stopped")
+	stop_server()
+	flush_waiters("FLCC server stopped")
 end
 
 function M.restart()
-	M.stop()
+	stop_server()
 	server.err, server.failed = nil, nil
 	start()
+end
+
+-- compiles the server even when its binary looks current; progress and errors show in the panels
+function M.build()
+	if server.building then
+		ui.notify("already compiling")
+		return
+	end
+	build()
+end
+
+-- false while a request would have to wait for the server to build or start
+function M.ready()
+	return not cfg.manage_server or server.port ~= nil
+end
+
+-- a reinstalled model gets a fresh chance
+function M.clear_load_error(languages)
+	if server.load_error and vim.tbl_contains(languages, server.load_error.language) then
+		server.load_error = nil
+	end
 end
 
 -- true when flcc.json has a model for this language; cheap enough to call per keystroke
@@ -427,8 +519,9 @@ end
 
 -- everything the status panel shows; plain data, safe to read at any time
 function M.status()
-	local state = server.building and "building"
-		or server.port and "ready"
+	-- a server can keep serving while its replacement compiles
+	local state = server.port and "ready"
+		or server.building and "building"
 		or server.proc and "starting"
 		or server.err and "error"
 		or "stopped"
@@ -442,6 +535,12 @@ function M.status()
 		loading = server.loading,
 		error = server.err,
 		config_error = config_error,
+		load_error = server.load_error,
+		building = server.building,
+		build_error = server.build_error,
+		build_line = server.build_line,
+		build_started = server.build_started,
+		binary = not mtime(binary) and "missing" or needs_build() and "outdated" or "ok",
 		log = server.logs and server.logs.server,
 		config = config_path,
 		profile = profile,
@@ -473,6 +572,7 @@ function M.setup(opts)
 	if opts.endpoint and opts.manage_server == nil then
 		opts.manage_server = false
 	end
+	endpoint_set = endpoint_set or opts.endpoint ~= nil
 	cfg = vim.tbl_deep_extend("force", cfg, opts)
 	if cfg.manage_server then
 		start()
@@ -631,9 +731,14 @@ function M.complete(language, prefix, suffix, opts, callback)
 		prefix = prefix,
 		suffix = suffix or "",
 		filename = opts.filename or "",
+		-- a newer request with the same client makes the server abandon this one
+		client = opts.client,
 	})
 	local t0 = vim.uv.hrtime()
 	local function record(res, err)
+		if res and res.superseded then
+			return
+		end
 		push(history, MAX_HISTORY, {
 			time = os.time(),
 			language = res and res.language or language,

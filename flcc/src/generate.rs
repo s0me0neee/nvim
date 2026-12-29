@@ -62,8 +62,22 @@ fn meta_text(default_ext: &str, filename: &str) -> String {
     format!(".{ext}\u{20a3}{}\u{1033C}", path.with_extension("").to_string_lossy())
 }
 
-// candidates best first, each with its length-normalized probability
-pub fn complete(s: &mut Session, lang: &mut Lang, p: &Params, prefix: &str, suffix: &str, filename: &str) -> Result<(Vec<(String, f64)>, Stats)> {
+// best first, each with its length-normalized probability
+pub type Candidates = Vec<(String, f64)>;
+
+// None once `cancelled` says so
+pub fn complete(
+    s: &mut Session,
+    lang: &mut Lang,
+    p: &Params,
+    prefix: &str,
+    suffix: &str,
+    filename: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<(Candidates, Stats)>> {
+    if cancelled() {
+        return Ok(None);
+    }
     lang.meta = tokenizer::encode(&lang.tok, &meta_text(&p.ext, filename));
     let (rolled, incomplete) = tokenizer::heal(&lang.tok, prefix);
     let mut context = tokenizer::encode(&lang.tok, &rolled);
@@ -86,10 +100,14 @@ pub fn complete(s: &mut Session, lang: &mut Lang, p: &Params, prefix: &str, suff
     prompt.extend(&context);
     lang.last_context = context;
 
-    let (logits, reused) = model::prefill(s, &prompt)?;
-    let hyps = beam_search(s, lang, p, logits, &incomplete)?;
+    let Some((logits, reused)) = model::prefill(s, &prompt, cancelled)? else {
+        return Ok(None);
+    };
+    let Some(hyps) = beam_search(s, lang, p, logits, &incomplete, cancelled)? else {
+        return Ok(None);
+    };
     let stats = Stats { prompt_tokens: prompt.len(), reused_tokens: reused };
-    Ok((postprocess(lang, &hyps, &incomplete), stats))
+    Ok(Some((postprocess(lang, &hyps, &incomplete), stats)))
 }
 
 // the engine keeps the constant blocks and cuts the context from the left, reusing the previous cut while it still fits
@@ -132,7 +150,7 @@ struct Stashed {
     score: f64,
 }
 
-fn beam_search(s: &mut Session, lang: &Lang, p: &Params, first: Vec<f32>, incomplete: &str) -> Result<Vec<Stashed>> {
+fn beam_search(s: &mut Session, lang: &Lang, p: &Params, first: Vec<f32>, incomplete: &str, cancelled: &dyn Fn() -> bool) -> Result<Option<Vec<Stashed>>> {
     let vocab = s.n_vocab;
     if vocab != lang.tok.vocab_size {
         bail!("model vocabulary ({vocab}) does not match the tokenizer ({})", lang.tok.vocab_size);
@@ -143,6 +161,9 @@ fn beam_search(s: &mut Session, lang: &Lang, p: &Params, first: Vec<f32>, incomp
     let mut stash: Vec<Stashed> = Vec::new();
 
     for step in 0..p.max_len {
+        if cancelled() {
+            return Ok(None);
+        }
         log_softmax(&mut dist);
         prefix_constraint(lang, &mut dist, &hyps);
         if step == 0 {
@@ -200,7 +221,7 @@ fn beam_search(s: &mut Session, lang: &Lang, p: &Params, first: Vec<f32>, incomp
         }
     }
     stash.sort_by(|a, b| b.score.total_cmp(&a.score));
-    Ok(stash)
+    Ok(Some(stash))
 }
 
 // TerminationStoppingCriteria: stop once every live beam is far less likely than the best finished one
@@ -277,7 +298,7 @@ fn topk(data: &[f64], size: usize) -> Vec<usize> {
 }
 
 // the old bridge's cleanup: text generated past the healed prefix, up to the first terminator; keeps each hypothesis' score
-fn postprocess(lang: &Lang, hyps: &[Stashed], incomplete: &str) -> Vec<(String, f64)> {
+fn postprocess(lang: &Lang, hyps: &[Stashed], incomplete: &str) -> Candidates {
     let skip = incomplete.chars().count();
     // different token paths decode to the same text; hyps are best first, so the first copy keeps the best score
     let mut seen = HashSet::new();

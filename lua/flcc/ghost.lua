@@ -13,7 +13,9 @@ local timer = assert(vim.uv.new_timer())
 -- the suggestion on screen: anchored where the request was made; alts[i] is the one drawn,
 -- each with `text` still to insert, `overlap` bytes of the line it covers, and `cand` = text .. covered text
 local shown = nil
-local inflight, pending = false, false
+-- number of the newest request; `waiting` until it is answered, `pending` if another is due after it
+local seq, waiting, pending = 0, false, false
+local CLIENT = "nvim-" .. vim.fn.getpid()
 
 local function current()
 	return shown.alts[shown.i]
@@ -118,6 +120,7 @@ local function context(buf, row, col)
 end
 
 local function request()
+	pending = false
 	if vim.fn.mode() ~= "i" then
 		return
 	end
@@ -125,20 +128,27 @@ local function request()
 	if not enabled(buf) then
 		return
 	end
-	if inflight then
+	local flcc = require("flcc")
+	-- a running server drops the older request for the new one; one still starting would queue them all
+	if waiting and not flcc.ready() then
 		pending = true
 		return
 	end
-	local flcc = require("flcc")
 	local language = flcc.language_for_filetype(vim.bo[buf].filetype)
 	local prefix, suffix, line = context(buf, row, col)
 	local tick = vim.b[buf].changedtick
-	inflight = true
-	flcc.complete(language, prefix, suffix, { filename = vim.api.nvim_buf_get_name(buf) }, function(res)
-		inflight = false
+	seq, waiting = seq + 1, true
+	local id = seq
+	local opts = { filename = vim.api.nvim_buf_get_name(buf), client = CLIENT }
+	flcc.complete(language, prefix, suffix, opts, function(res)
+		if id ~= seq then
+			return
+		end
+		waiting = false
 		if pending then
-			pending = false
+			-- typed on while the server was starting, so this answer is already stale
 			M.schedule()
+			return
 		end
 		-- the answer is only good for exactly the text and position it was asked about
 		local b, r, c = cursor()

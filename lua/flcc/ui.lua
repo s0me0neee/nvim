@@ -2,8 +2,7 @@
 local M = {}
 
 local handles = {}
-local titles =
-	{ build = "Building server", start = "Starting server", load = "Loading model", download = "Installing model" }
+local titles = { build = "Building server", start = "Starting server", load = "Loading model" }
 
 local function fidget_progress()
 	local ok, progress = pcall(require, "fidget.progress")
@@ -22,7 +21,7 @@ function M.notify(msg, level)
 end
 
 -- starts the task's spinner, or updates its message if already running
-function M.progress(key, message)
+function M.progress(key, message, title)
 	local h = handles[key]
 	if h then
 		h:report({ message = message })
@@ -30,8 +29,11 @@ function M.progress(key, message)
 	end
 	local progress = fidget_progress()
 	if progress then
-		handles[key] =
-			progress.handle.create({ title = titles[key] or key, message = message, lsp_client = { name = "flcc" } })
+		handles[key] = progress.handle.create({
+			title = title or titles[key] or key,
+			message = message,
+			lsp_client = { name = "flcc" },
+		})
 	end
 end
 
