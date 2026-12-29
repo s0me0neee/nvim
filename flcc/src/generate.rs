@@ -84,7 +84,7 @@ pub fn complete(
     if context.is_empty() {
         context.push(tokenizer::NEWLINE_ID);
     }
-    let n_ctx = s.n_ctx_train;
+    let n_ctx = s.n_ctx;
     let mut constant = lang.meta.clone();
     if p.fim {
         let suffix_ids = tokenizer::encode(&lang.tok, suffix);
@@ -111,7 +111,7 @@ pub fn complete(
 }
 
 // the engine keeps the constant blocks and cuts the context from the left, reusing the previous cut while it still fits
-fn fit_context(constant: &[u32], context: &[u32], last: &[u32], n_ctx: usize, max_len: usize) -> Result<Vec<u32>> {
+pub fn fit_context(constant: &[u32], context: &[u32], last: &[u32], n_ctx: usize, max_len: usize) -> Result<Vec<u32>> {
     let limit = n_ctx.saturating_sub(max_len);
     if constant.len() >= limit {
         bail!("constant prompt blocks ({} tokens) leave no room in a {n_ctx}-token context", constant.len());
@@ -135,6 +135,10 @@ fn fit_context(constant: &[u32], context: &[u32], last: &[u32], n_ctx: usize, ma
     }
     let target = ((CONTEXT_RATIO * n_ctx as f64) as usize).saturating_sub(constant.len()).min(room);
     Ok(context[context.len() - target..].to_vec())
+}
+
+pub fn length_norm(length: usize) -> f64 {
+    ((LEN_NORM_BASE + length as f64) / (LEN_NORM_BASE + 1.0)).powf(LEN_NORM_POW)
 }
 
 #[derive(Clone)]
@@ -193,7 +197,7 @@ fn beam_search(s: &mut Session, lang: &Lang, p: &Params, first: Vec<f32>, incomp
         let length = step + 1;
 
         let ends = |h: &Hyp| h.tokens.last().is_some_and(|t| lang.stop_ids.contains(t));
-        let norm = ((LEN_NORM_BASE + length as f64) / (LEN_NORM_BASE + 1.0)).powf(LEN_NORM_POW);
+        let norm = length_norm(length);
         for h in hyps.iter().filter(|h| ends(h)) {
             let score = (h.score / norm).exp();
             // JetBrains keeps these in a TreeSet ordered by score, so an equal score is a duplicate

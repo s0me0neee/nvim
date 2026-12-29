@@ -22,7 +22,11 @@ local ft_to_lang = require("flcc.filetypes")
 
 local cfg = vim.deepcopy(defaults)
 local config_path = os.getenv("FLCC_CONFIG") or (vim.fn.stdpath("config") .. "/flcc.json")
+-- the model in use per language, and the raw config it was picked from
 local file_models = {}
+local file_data = { models = {}, providers = {}, use = {} }
+local DEFAULT_PROVIDER = "flcc"
+M.DEFAULT_PROVIDER = DEFAULT_PROVIDER
 local profile = nil
 local file_mtime = nil
 local host = "127.0.0.1"
@@ -64,6 +68,17 @@ local function read_file_config()
 	if type(data.models) ~= "table" or vim.tbl_isempty(data.models) then
 		return config_failed(vim.fn.fnamemodify(config_path, ":~") .. " has no models")
 	end
+	local providers, use = data.providers or {}, data.use or {}
+	local models = vim.deepcopy(data.models)
+	for lang, provider in pairs(use) do
+		if provider ~= DEFAULT_PROVIDER then
+			local m = (providers[provider] or {})[lang]
+			if not m then
+				return config_failed(("flcc.json: use: %s has no %s model"):format(provider, lang))
+			end
+			models[lang] = m
+		end
+	end
 	config_error = nil
 	if data.profile then
 		profile = data.profile
@@ -74,7 +89,8 @@ local function read_file_config()
 			cfg.endpoint = "http://" .. host .. ":" .. data.bridge.port
 		end
 	end
-	file_models = data.models
+	file_models = models
+	file_data = { models = data.models, providers = providers, use = use }
 	return true
 end
 
@@ -118,9 +134,20 @@ local function on_line(line)
 	local loaded, ms = line:match("^HOTLOAD language=(%S+) .*load_ms=([%d.]+)")
 	if loaded then
 		server.loading, server.active, server.load_error = nil, loaded, nil
+		server.device = line:match(" device=(.+)$")
 		local text = ("%s loaded in %d ms"):format(loaded, tonumber(ms))
-		event(text)
+		event(text .. (server.device and (" on " .. server.device) or ""))
 		ui.finish("load", text)
+		local m = file_models[loaded]
+		if m and m.format == "qwen" and m.gpu ~= false and server.device == "cpu" then
+			ui.notify(
+				("%s runs on the CPU, which is slow. For the GPU: %s, then press b in :FlccModels"):format(
+					m.model_id or loaded,
+					is_win and "install the Vulkan SDK" or "install glslc and the Vulkan and SPIR-V headers"
+				),
+				vim.log.levels.WARN
+			)
+		end
 		return
 	end
 	local failed, err = line:match("^LOAD_FAILED language=(%S+) error=(.*)")
@@ -357,8 +384,29 @@ local function build_failed(msg)
 	end
 end
 
+-- cargo feature for this machine's GPU; nil on macOS (Metal is always on) and where the Vulkan build tools are missing
+local function gpu_feature()
+	if vim.fn.has("mac") == 1 then
+		return nil
+	end
+	local sdk = vim.env.VULKAN_SDK
+	-- cmake finds the SDK's own glslc
+	if sdk and sdk ~= "" and vim.uv.fs_stat(sdk .. (is_win and "/Include" or "/include") .. "/vulkan/vulkan.hpp") then
+		return "vulkan"
+	end
+	if is_win or vim.fn.executable("glslc") == 0 then
+		return nil
+	end
+	for _, dir in ipairs({ "/usr/include", "/usr/local/include" }) do
+		if vim.uv.fs_stat(dir .. "/vulkan/vulkan.hpp") and vim.uv.fs_stat(dir .. "/spirv/unified1/spirv.hpp") then
+			return "vulkan"
+		end
+	end
+end
+
 -- compiles the crate, then (re)starts the server on the new binary; a running one keeps serving meanwhile
-local function build()
+local function build(cpu_only)
+	local feature = not cpu_only and gpu_feature() or nil
 	server.logs = server.logs or log_paths()
 	if is_win then
 		-- Windows can't replace a running exe
@@ -379,6 +427,9 @@ local function build()
 		"--target-dir",
 		crate_dir .. "/target",
 	}
+	if feature then
+		vim.list_extend(args, { "--features", feature })
+	end
 	local output = {}
 	local function collect(_, data)
 		if not data then
@@ -405,11 +456,20 @@ local function build()
 			end
 			if res.code ~= 0 then
 				local lines = vim.split(text, "\n")
-				build_failed(
-					("server build failed (full log: %s):\n"):format(server.logs.build)
-						.. table.concat(vim.list_slice(lines, math.max(1, #lines - 15)), "\n")
-				)
+				local tail = table.concat(vim.list_slice(lines, math.max(1, #lines - 15)), "\n")
+				if feature then
+					-- a broken GPU toolchain shouldn't take completion down with it
+					server.gpu_error = tail
+					ui.finish("build", feature .. " build failed")
+					ui.notify(feature .. " build failed, compiling for the CPU instead", vim.log.levels.WARN)
+					build(true)
+					return
+				end
+				build_failed(("server build failed (full log: %s):\n"):format(server.logs.build) .. tail)
 				return
+			end
+			if feature then
+				server.gpu_error = nil
 			end
 			server.building, server.err, server.failed = false, nil, nil
 			-- cargo skips relinking when only mtimes changed; without this the binary would look stale forever
@@ -517,6 +577,73 @@ function M.has_language(language)
 	return language ~= nil and file_models[language] ~= nil
 end
 
+-- every configured model as { provider, language, in_use, model }, whichever is in use
+function M.model_entries()
+	refresh()
+	local out = {}
+	local function add(provider, models)
+		for language, model in pairs(models) do
+			local in_use = (file_data.use[language] or DEFAULT_PROVIDER) == provider
+			out[#out + 1] = { provider = provider, language = language, in_use = in_use, model = vim.deepcopy(model) }
+		end
+	end
+	add(DEFAULT_PROVIDER, file_data.models)
+	for provider, models in pairs(file_data.providers) do
+		add(provider, models)
+	end
+	return out
+end
+
+-- switches languages to a provider by rewriting only the "use" block of flcc.json; returns an error or nil
+function M.use(languages, provider)
+	refresh()
+	if config_error then
+		return config_error
+	end
+	local models = provider == DEFAULT_PROVIDER and file_data.models or file_data.providers[provider] or {}
+	local use = vim.deepcopy(file_data.use)
+	for _, lang in ipairs(languages) do
+		if not models[lang] then
+			return ("%s has no %s model"):format(provider, lang)
+		end
+		use[lang] = provider
+	end
+	-- binary mode keeps the file's own line endings on Windows
+	local f, err = io.open(config_path, "rb")
+	if not f then
+		return err
+	end
+	local text = f:read("*a")
+	f:close()
+	local eol = text:find("\r\n", 1, true) and "\r\n" or "\n"
+	local rows, langs = {}, vim.tbl_keys(use)
+	table.sort(langs)
+	for _, lang in ipairs(langs) do
+		rows[#rows + 1] = ("    %s: %s"):format(vim.json.encode(lang), vim.json.encode(use[lang]))
+	end
+	local block = "{" .. eol .. table.concat(rows, "," .. eol) .. eol .. "  }"
+	local s, e = text:match('"use"%s*:%s*()%b{}()')
+	if s then
+		text = text:sub(1, s - 1) .. block .. text:sub(e)
+	else
+		text = text:gsub("{", function()
+			return "{" .. eol .. '  "use": ' .. block .. ","
+		end, 1)
+	end
+	local ok, data = pcall(vim.json.decode, text)
+	if not ok or not vim.deep_equal(data.use, use) then
+		return "could not edit the use block of flcc.json, change it by hand"
+	end
+	f, err = io.open(config_path, "wb")
+	if not f then
+		return err
+	end
+	f:write(text)
+	f:close()
+	read_file_config()
+	M.clear_load_error(languages)
+end
+
 -- everything the status panel shows; plain data, safe to read at any time
 function M.status()
 	-- a server can keep serving while its replacement compiles
@@ -533,11 +660,13 @@ function M.status()
 		started = server.started,
 		active = server.active,
 		loading = server.loading,
+		device = server.active and server.device,
 		error = server.err,
 		config_error = config_error,
 		load_error = server.load_error,
 		building = server.building,
 		build_error = server.build_error,
+		gpu_error = server.gpu_error,
 		build_line = server.build_line,
 		build_started = server.build_started,
 		binary = not mtime(binary) and "missing" or needs_build() and "outdated" or "ok",

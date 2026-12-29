@@ -4,6 +4,15 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
+// flcc: JetBrains bundle with its own tokenizer; qwen: plain GGUF with Qwen2.5-Coder's fill-in-the-middle markers
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Format {
+    #[default]
+    Flcc,
+    Qwen,
+}
+
 #[derive(Deserialize, Clone, PartialEq, Debug)]
 pub struct ModelCfg {
     #[serde(default)]
@@ -11,7 +20,15 @@ pub struct ModelCfg {
     #[serde(default)]
     pub version: String,
     pub dir: PathBuf,
+    #[serde(default)]
+    pub format: Format,
+    #[serde(default)]
     pub ext: String,
+    // prompt tokens to use at most; 0 is all the model was trained for
+    #[serde(default)]
+    pub context: usize,
+    // unset: see wants_gpu
+    pub gpu: Option<bool>,
     #[serde(default = "yes")]
     pub fim: bool,
     #[serde(default = "default_max_len")]
@@ -45,11 +62,31 @@ pub struct Config {
     #[serde(default = "yes")]
     pub hotload: bool,
     pub models: BTreeMap<String, ModelCfg>,
+    // language -> provider; "flcc" or unset is the entry in `models`
+    #[serde(default, rename = "use")]
+    pub active: BTreeMap<String, String>,
+    // alternative models: provider -> language -> model
+    #[serde(default)]
+    pub providers: BTreeMap<String, BTreeMap<String, ModelCfg>>,
+}
+
+pub const DEFAULT_PROVIDER: &str = "flcc";
+
+pub fn model_files(format: Format) -> &'static [&'static str] {
+    match format {
+        Format::Flcc => &["flcc.model", "flcc.bpe"],
+        Format::Qwen => &["model.gguf"],
+    }
+}
+
+// the small FLCC models are fine on the CPU, so they don't wake a discrete GPU
+pub fn wants_gpu(m: &ModelCfg) -> bool {
+    m.gpu.unwrap_or(m.format == Format::Qwen || cfg!(target_os = "macos"))
 }
 
 // languages with the same weights and session shape can share one loaded model (e.g. js/ts/jsx/tsx)
 pub fn same_model(a: &ModelCfg, b: &ModelCfg) -> bool {
-    a.dir == b.dir && a.beams == b.beams && a.max_len == b.max_len
+    a.dir == b.dir && a.format == b.format && a.beams == b.beams && a.max_len == b.max_len && a.context == b.context && a.gpu == b.gpu
 }
 
 fn yes() -> bool {
@@ -71,6 +108,12 @@ fn default_cum_prob() -> f64 {
 pub fn load(path: &Path) -> Result<Config> {
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let mut cfg: Config = serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+    for (lang, provider) in cfg.active.iter().filter(|(_, p)| *p != DEFAULT_PROVIDER) {
+        let Some(m) = cfg.providers.get(provider).and_then(|p| p.get(lang)) else {
+            bail!("use: {provider} has no {lang} model");
+        };
+        cfg.models.insert(lang.clone(), m.clone());
+    }
     if cfg.models.is_empty() {
         bail!("no models in {}", path.display());
     }
@@ -129,6 +172,25 @@ mod tests {
             assert!(load(&path).is_err(), "{name} should fail");
             std::fs::remove_file(path).ok();
         }
+    }
+
+    #[test]
+    fn use_picks_the_provider() {
+        let text = |provider: &str| {
+            format!(
+                r#"{{"use": {{"rust": "{provider}"}}, "models": {{"rust": {{"dir": "/flcc", "ext": "rs"}}}},
+                "providers": {{"oi": {{"rust": {{"dir": "/oi", "format": "qwen", "context": 2048}}}}}}}}"#
+            )
+        };
+        for (provider, dir, format) in [("flcc", "/flcc", Format::Flcc), ("oi", "/oi", Format::Qwen)] {
+            let path = write(&format!("use-{provider}"), &text(provider));
+            let m = load(&path).unwrap().models["rust"].clone();
+            assert_eq!((m.dir, m.format), (PathBuf::from(dir), format));
+            std::fs::remove_file(path).ok();
+        }
+        let path = write("use-unknown", &text("nope"));
+        assert!(load(&path).is_err());
+        std::fs::remove_file(path).ok();
     }
 
     #[test]

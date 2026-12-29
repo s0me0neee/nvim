@@ -10,13 +10,14 @@ use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use clap::builder::BoolishValueParser;
 use llama_cpp_2::llama_backend::LlamaBackend;
+use llama_cpp_2::model::LlamaModel;
 use serde_json::{Value, json};
 
-use flcc::config::{self, Config, ModelCfg};
-use flcc::{generate, model, tokenizer};
+use flcc::config::{self, Config, Format, ModelCfg};
+use flcc::{generate, model, qwen, tokenizer};
 
 #[derive(Parser)]
-#[command(about = "Local full-line code completion server for JetBrains FLCC models")]
+#[command(about = "Local full-line code completion server for JetBrains FLCC and Qwen2.5-Coder models")]
 struct Args {
     /// flcc.json to serve (hot reloaded)
     #[arg(long, env = "FLCC_CONFIG")]
@@ -202,7 +203,7 @@ struct LoadFailure {
 }
 
 fn model_files(cfg: &ModelCfg) -> FileStamps {
-    ["flcc.model", "flcc.bpe"].iter().map(|f| std::fs::metadata(cfg.dir.join(f)).and_then(|m| Ok((m.modified()?, m.len()))).ok()).collect()
+    config::model_files(cfg.format).iter().map(|f| std::fs::metadata(cfg.dir.join(f)).and_then(|m| Ok((m.modified()?, m.len()))).ok()).collect()
 }
 
 fn engine_loop(backend: &LlamaBackend, shared: &Shared, rx: &Receiver<Msg>, threads: i32, gpu: bool) -> Option<Sender<()>> {
@@ -245,6 +246,19 @@ fn load_failed(language: &str, job: Job, e: anyhow::Error) -> String {
     error
 }
 
+// what turns a request into a prompt for the loaded weights
+enum Engine {
+    Flcc(Box<generate::Lang>),
+    Qwen(qwen::Lang),
+}
+
+fn new_engine(cfg: &ModelCfg, llama: &LlamaModel) -> Result<Engine> {
+    Ok(match cfg.format {
+        Format::Flcc => Engine::Flcc(Box::new(generate::new_lang(tokenizer::load(&cfg.dir.join("flcc.bpe"))?, &cfg.ext))),
+        Format::Qwen => Engine::Qwen(qwen::new_lang(llama)?),
+    })
+}
+
 // keeps one model loaded and answers requests for every language that shares it;
 // returns the message it can't handle with this model, or the load error
 #[allow(clippy::too_many_arguments)]
@@ -262,18 +276,19 @@ fn serve_language(
     let t0 = Instant::now();
     // nvim turns these lines into progress UI
     println!("LOADING language={language} model={}", cfg.model_id);
-    let loaded = model::load_model(backend, &cfg.dir.join("flcc.model"), gpu).and_then(|m| Ok((m, tokenizer::load(&cfg.dir.join("flcc.bpe"))?)));
-    let (llama, tok) = match loaded {
+    let gpu = gpu && config::wants_gpu(cfg);
+    let weights = cfg.dir.join(config::model_files(cfg.format)[0]);
+    let loaded = model::load_model(backend, &weights, gpu).and_then(|m| new_engine(cfg, &m).map(|e| (m, e)));
+    let (llama, mut engine) = match loaded {
         Ok(v) => v,
         Err(e) => return Err(load_failed(&language, first, e)),
     };
-    let mut session = match model::new_session(backend, &llama, cfg.beams, cfg.max_len, threads) {
+    let mut session = match model::new_session(backend, &llama, cfg.beams, cfg.max_len, cfg.context, threads) {
         Ok(s) => s,
         Err(e) => return Err(load_failed(&language, first, e)),
     };
-    let mut lang = generate::new_lang(tok, &cfg.ext);
     let load_ms = t0.elapsed().as_secs_f64() * 1e3;
-    println!("HOTLOAD language={language} model={} load_ms={load_ms:.1}", cfg.model_id);
+    println!("HOTLOAD language={language} model={} load_ms={load_ms:.1} device={}", cfg.model_id, model::device_name(gpu));
     *shared.active.lock().unwrap() = Some(language.clone());
 
     // settings for a language if it can run on the loaded model
@@ -294,7 +309,12 @@ fn serve_language(
         }
         let params = generate::Params { ext: job_cfg.ext.clone(), fim: job_cfg.fim, max_len: job_cfg.max_len, beams: job_cfg.beams, cum_prob: job_cfg.cum_prob };
         let t = Instant::now();
-        let result = generate::complete(&mut session, &mut lang, &params, &job.prefix, &job.suffix, &job.filename, &|| superseded(shared, &job)).map(|done| {
+        let cancelled = || superseded(shared, &job);
+        let done = match &mut engine {
+            Engine::Flcc(lang) => generate::complete(&mut session, lang, &params, &job.prefix, &job.suffix, &job.filename, &cancelled),
+            Engine::Qwen(lang) => qwen::complete(&mut session, &llama, lang, params.max_len, &job.prefix, &job.suffix, &cancelled),
+        };
+        let result = done.map(|done| {
             let Some((scored, stats)) = done else {
                 return json!({ "language": language, "superseded": true, "candidates": [], "scores": [] });
             };

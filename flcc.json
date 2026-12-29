@@ -5,6 +5,14 @@
     "port": 8016
   },
   "hotload": true,
+  "use": {
+    "go": "flcc",
+    "java": "flcc",
+    "python": "flcc",
+    "rust": "openinline",
+    "typescript": "flcc",
+    "typescriptreact": "flcc"
+  },
   "models": {
     "java": {
       "model_id": "java-v2",
@@ -104,6 +112,65 @@
       "beams": 2,
       "cum_prob": 0.999,
       "download_url": "https://download.jetbrains.com/resources/ml/full-line/models/go/0.1.42-native-llama-bundle/local-model-go-0.1.42-native-llama-bundle.jar"
+    }
+  },
+  "providers": {
+    "openinline": {
+      "rust": {
+        "model_id": "rust-1.5b",
+        "version": "v0.1.0",
+        "dir": "~/.local/share/nvim/flcc/openinline-rust",
+        "format": "qwen",
+        "ext": "rs",
+        "context": 2048,
+        "max_len": 48,
+        "beams": 1,
+        "download_url": "https://huggingface.co/OpenInline/Qwen2.5-Coder-1.5B-Rust-FIM-GGUF/resolve/v0.1.0/OpenInline-Rust-1.5B-FIM-Q4_K_M.gguf"
+      },
+      "go": {
+        "model_id": "go-1.5b",
+        "version": "v0.4.0",
+        "dir": "~/.local/share/nvim/flcc/openinline-go",
+        "format": "qwen",
+        "ext": "go",
+        "context": 2048,
+        "max_len": 48,
+        "beams": 1,
+        "download_url": "https://huggingface.co/OpenInline/Qwen2.5-Coder-1.5B-Go-FIM-GGUF/resolve/v0.4.0/OpenInline-Go-1.5B-FIM-Q4_K_M.gguf"
+      },
+      "java": {
+        "model_id": "java-1.5b",
+        "version": "v0.2.0",
+        "dir": "~/.local/share/nvim/flcc/openinline-java",
+        "format": "qwen",
+        "ext": "java",
+        "context": 2048,
+        "max_len": 48,
+        "beams": 1,
+        "download_url": "https://huggingface.co/OpenInline/Qwen2.5-Coder-1.5B-Java-FIM-GGUF/resolve/v0.2.0/OpenInline-Java-1.5B-FIM-Q4_K_M.gguf"
+      },
+      "typescript": {
+        "model_id": "ts-1.5b",
+        "version": "v0.1.0",
+        "dir": "~/.local/share/nvim/flcc/openinline-typescript",
+        "format": "qwen",
+        "ext": "ts",
+        "context": 2048,
+        "max_len": 48,
+        "beams": 1,
+        "download_url": "https://huggingface.co/OpenInline/Qwen2.5-Coder-1.5B-TypeScript-FIM-GGUF/resolve/v0.1.0/OpenInline-TypeScript-1.5B-FIM-Q4_K_M.gguf"
+      },
+      "typescriptreact": {
+        "model_id": "ts-1.5b",
+        "version": "v0.1.0",
+        "dir": "~/.local/share/nvim/flcc/openinline-typescript",
+        "format": "qwen",
+        "ext": "tsx",
+        "context": 2048,
+        "max_len": 48,
+        "beams": 1,
+        "download_url": "https://huggingface.co/OpenInline/Qwen2.5-Coder-1.5B-TypeScript-FIM-GGUF/resolve/v0.1.0/OpenInline-TypeScript-1.5B-FIM-Q4_K_M.gguf"
+      }
     }
   }
 }

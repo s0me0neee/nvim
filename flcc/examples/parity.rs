@@ -32,7 +32,7 @@ fn main() -> anyhow::Result<()> {
             backend.void_logs();
             let gpu = std::env::var("FLCC_GPU").map_or(true, |v| v != "0");
             let model = flcc::model::load_model(&backend, Path::new(&args[2]), gpu)?;
-            let mut s = flcc::model::new_session(&backend, &model, 3, 20, 4)?;
+            let mut s = flcc::model::new_session(&backend, &model, 3, 20, 0, 4)?;
             let cases: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(&args[3])?)?;
             let mut out = Vec::new();
             for c in &cases {
@@ -57,7 +57,7 @@ fn main() -> anyhow::Result<()> {
             let dir = Path::new(&args[2]);
             let p = flcc::generate::Params { ext: args[3].clone(), fim: true, max_len: 20, beams: args[4].parse()?, cum_prob: 0.999 };
             let model = flcc::model::load_model(&backend, &dir.join("flcc.model"), true)?;
-            let mut s = flcc::model::new_session(&backend, &model, p.beams, p.max_len, 4)?;
+            let mut s = flcc::model::new_session(&backend, &model, p.beams, p.max_len, 0, 4)?;
             let mut lang = flcc::generate::new_lang(tokenizer::load(&dir.join("flcc.bpe"))?, &p.ext);
             let cases: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(&args[5])?)?;
             let mut out = Vec::new();

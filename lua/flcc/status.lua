@@ -25,6 +25,7 @@ local function render(st)
 	if st.active and st.models[st.active] then
 		local m = st.models[st.active]
 		model = ("%s  %s %s"):format(st.active, m.model_id or "?", m.version or "")
+			.. (st.device and ("   on " .. st.device) or "")
 	end
 	panel.field(page, "Model", model, st.loading and "DiagnosticWarn" or nil)
 	panel.field(page, "Profile", st.profile or "-")

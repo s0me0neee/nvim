@@ -10,6 +10,7 @@ use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::token::LlamaToken;
+use llama_cpp_2::{LlamaBackendDevice, LlamaBackendDeviceType, list_llama_ggml_backend_devices};
 
 pub const N_BATCH: usize = 512;
 
@@ -17,7 +18,8 @@ pub struct Session<'m> {
     ctx: LlamaContext<'m>,
     batch: LlamaBatch<'static>,
     pub n_vocab: usize,
-    pub n_ctx_train: usize,
+    // longest prompt accepted
+    pub n_ctx: usize,
     max_beams: usize,
     // tokens whose KV is in sequence 0, for reuse by the next prompt
     cached: Vec<u32>,
@@ -34,10 +36,21 @@ pub fn load_model(backend: &LlamaBackend, path: &Path, gpu: bool) -> Result<Llam
     LlamaModel::load_from_file(backend, path, &params).with_context(|| format!("loading {}", path.display()))
 }
 
-pub fn new_session<'m>(backend: &LlamaBackend, model: &'m LlamaModel, max_beams: usize, max_len: usize, threads: i32) -> Result<Session<'m>> {
-    let n_ctx_train = model.n_ctx_train() as usize;
+// context: prompt tokens to allow; 0 is all the model was trained for
+// what a model loaded with `gpu` runs on, for the UI
+pub fn device_name(gpu: bool) -> String {
+    let is_gpu = |d: &LlamaBackendDevice| matches!(d.device_type, LlamaBackendDeviceType::Gpu | LlamaBackendDeviceType::IntegratedGpu);
+    let mut devices: Vec<LlamaBackendDevice> = list_llama_ggml_backend_devices().into_iter().filter(|d| gpu && is_gpu(d)).collect();
+    // llama.cpp prefers discrete GPUs too
+    devices.sort_by_key(|d| d.device_type == LlamaBackendDeviceType::IntegratedGpu);
+    devices.first().map_or("cpu".to_string(), |d| d.description.clone())
+}
+
+pub fn new_session<'m>(backend: &LlamaBackend, model: &'m LlamaModel, max_beams: usize, max_len: usize, context: usize, threads: i32) -> Result<Session<'m>> {
+    let trained = model.n_ctx_train() as usize;
+    let prompt_ctx = if context == 0 { trained } else { context.min(trained) };
     // every beam's generated tokens need their own KV cells on top of the shared prompt
-    let n_ctx = (n_ctx_train + max_beams * (max_len + 1) + 64) as u32;
+    let n_ctx = (prompt_ctx + max_beams * (max_len + 1) + 64) as u32;
     let mut params = LlamaContextParams::default()
         .with_n_ctx(NonZeroU32::new(n_ctx))
         .with_n_batch(N_BATCH as u32)
@@ -57,7 +70,7 @@ pub fn new_session<'m>(backend: &LlamaBackend, model: &'m LlamaModel, max_beams:
         ctx,
         batch: LlamaBatch::new(N_BATCH.max(2 * max_beams), 1),
         n_vocab,
-        n_ctx_train,
+        n_ctx: prompt_ctx,
         max_beams,
         cached: Vec::new(),
         beams: 0,
@@ -71,8 +84,8 @@ pub fn prefill(s: &mut Session, tokens: &[u32], cancelled: &dyn Fn() -> bool) ->
     if tokens.is_empty() {
         bail!("empty prompt");
     }
-    if tokens.len() > s.n_ctx_train {
-        bail!("prompt of {} tokens exceeds the model context of {}", tokens.len(), s.n_ctx_train);
+    if tokens.len() > s.n_ctx {
+        bail!("prompt of {} tokens exceeds the model context of {}", tokens.len(), s.n_ctx);
     }
     for seq in 1..(2 * s.max_beams) as u32 {
         s.ctx.clear_kv_cache_seq(Some(seq), None, None)?;

@@ -111,6 +111,9 @@ function M.errors(page, st, more)
 	if st.build_error then
 		list[#list + 1] = { "Compile", st.build_error }
 	end
+	if st.gpu_error then
+		list[#list + 1] = { "Compile for the GPU (running on the CPU instead)", st.gpu_error }
+	end
 	if st.error and st.error ~= st.build_error then
 		list[#list + 1] = { "Server", st.error }
 	end
