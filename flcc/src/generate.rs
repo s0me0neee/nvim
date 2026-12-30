@@ -95,7 +95,7 @@ pub fn complete(
         constant.extend(suffix_ids.iter().skip(1).take(keep));
         constant.extend(&lang.fim_ids[2]);
     }
-    let context = fit_context(&constant, &context, &lang.last_context, n_ctx, p.max_len)?;
+    let context = fit_context(&constant, &context, &lang.last_context, n_ctx, p.max_len, CONTEXT_RATIO)?;
     let mut prompt = constant;
     prompt.extend(&context);
     lang.last_context = context;
@@ -111,7 +111,7 @@ pub fn complete(
 }
 
 // the engine keeps the constant blocks and cuts the context from the left, reusing the previous cut while it still fits
-pub fn fit_context(constant: &[u32], context: &[u32], last: &[u32], n_ctx: usize, max_len: usize) -> Result<Vec<u32>> {
+pub fn fit_context(constant: &[u32], context: &[u32], last: &[u32], n_ctx: usize, max_len: usize, ratio: f64) -> Result<Vec<u32>> {
     let limit = n_ctx.saturating_sub(max_len);
     if constant.len() >= limit {
         bail!("constant prompt blocks ({} tokens) leave no room in a {n_ctx}-token context", constant.len());
@@ -133,7 +133,7 @@ pub fn fit_context(constant: &[u32], context: &[u32], last: &[u32], n_ctx: usize
     if context.len() <= room {
         return Ok(context.to_vec());
     }
-    let target = ((CONTEXT_RATIO * n_ctx as f64) as usize).saturating_sub(constant.len()).min(room);
+    let target = ((ratio * n_ctx as f64) as usize).saturating_sub(constant.len()).min(room);
     Ok(context[context.len() - target..].to_vec())
 }
 
@@ -339,42 +339,42 @@ mod tests {
     #[test]
     fn short_context_is_kept_whole() {
         let ctx: Vec<u32> = (0..50).collect();
-        assert_eq!(fit_context(&[9; 10], &ctx, &[], 100, 20).unwrap(), ctx);
+        assert_eq!(fit_context(&[9; 10], &ctx, &[], 100, 20, CONTEXT_RATIO).unwrap(), ctx);
     }
 
     #[test]
     fn long_context_is_cut_to_the_ratio() {
         let ctx: Vec<u32> = (0..500).collect();
         // 0.9 * 100 - 10 constant tokens, within the 95 - 10 tokens of room
-        assert_eq!(fit_context(&[9; 10], &ctx, &[], 100, 5).unwrap(), ctx[420..]);
+        assert_eq!(fit_context(&[9; 10], &ctx, &[], 100, 5, CONTEXT_RATIO).unwrap(), ctx[420..]);
         // capped by the room left after the generation budget
-        assert_eq!(fit_context(&[9; 10], &ctx, &[], 100, 20).unwrap(), ctx[430..]);
+        assert_eq!(fit_context(&[9; 10], &ctx, &[], 100, 20, CONTEXT_RATIO).unwrap(), ctx[430..]);
     }
 
     #[test]
     fn previous_cut_is_reused_while_it_fits() {
         let ctx: Vec<u32> = (0..500).collect();
-        let first = fit_context(&[9; 10], &ctx, &[], 100, 5).unwrap();
+        let first = fit_context(&[9; 10], &ctx, &[], 100, 5, CONTEXT_RATIO).unwrap();
         let grown: Vec<u32> = (0..505).collect();
-        assert_eq!(fit_context(&[9; 10], &grown, &first, 100, 5).unwrap()[0], first[0]);
+        assert_eq!(fit_context(&[9; 10], &grown, &first, 100, 5, CONTEXT_RATIO).unwrap()[0], first[0]);
         // once it no longer fits, a fresh cut is made
         let longer: Vec<u32> = (0..520).collect();
-        assert_ne!(fit_context(&[9; 10], &longer, &first, 100, 5).unwrap()[0], first[0]);
+        assert_ne!(fit_context(&[9; 10], &longer, &first, 100, 5, CONTEXT_RATIO).unwrap()[0], first[0]);
     }
 
     #[test]
     fn previous_cut_survives_a_rehealed_tail() {
         let ctx: Vec<u32> = (0..2000).collect();
-        let first = fit_context(&[], &ctx, &[], 1000, 20).unwrap();
+        let first = fit_context(&[], &ctx, &[], 1000, 20, CONTEXT_RATIO).unwrap();
         // typing changed the last two tokens instead of only appending
         let mut typed: Vec<u32> = (0..1998).collect();
         typed.extend([7777, 7778, 7779]);
-        assert_eq!(fit_context(&[], &typed, &first, 1000, 20).unwrap()[0], first[0]);
+        assert_eq!(fit_context(&[], &typed, &first, 1000, 20, CONTEXT_RATIO).unwrap()[0], first[0]);
     }
 
     #[test]
     fn oversized_constant_blocks_are_an_error() {
-        assert!(fit_context(&[1; 90], &[1, 2], &[], 100, 20).is_err());
+        assert!(fit_context(&[1; 90], &[1, 2], &[], 100, 20, CONTEXT_RATIO).is_err());
     }
 
     #[test]

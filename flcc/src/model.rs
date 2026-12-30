@@ -23,6 +23,8 @@ pub struct Session<'m> {
     max_beams: usize,
     // tokens whose KV is in sequence 0, for reuse by the next prompt
     cached: Vec<u32>,
+    // the head the cached tail was evaluated after; see prefill_tailed
+    tail_head: Vec<u32>,
     beams: usize,
     pos: i32,
 }
@@ -32,11 +34,14 @@ pub fn load_model(backend: &LlamaBackend, path: &Path, gpu: bool) -> Result<Llam
     if !path.is_file() {
         bail!("{} is missing; install it with :FlccModels", path.display());
     }
-    let params = LlamaModelParams::default().with_n_gpu_layers(if gpu { 999 } else { 0 });
+    let mut params = LlamaModelParams::default().with_n_gpu_layers(if gpu { 999 } else { 0 });
+    if !gpu {
+        // without this, large batches still go to a GPU, waking it and stalling on shader compiles
+        params = params.with_devices(&[])?;
+    }
     LlamaModel::load_from_file(backend, path, &params).with_context(|| format!("loading {}", path.display()))
 }
 
-// context: prompt tokens to allow; 0 is all the model was trained for
 // what a model loaded with `gpu` runs on, for the UI
 pub fn device_name(gpu: bool) -> String {
     let is_gpu = |d: &LlamaBackendDevice| matches!(d.device_type, LlamaBackendDeviceType::Gpu | LlamaBackendDeviceType::IntegratedGpu);
@@ -46,6 +51,7 @@ pub fn device_name(gpu: bool) -> String {
     devices.first().map_or("cpu".to_string(), |d| d.description.clone())
 }
 
+// context: prompt tokens to allow; 0 is all the model was trained for
 pub fn new_session<'m>(backend: &LlamaBackend, model: &'m LlamaModel, max_beams: usize, max_len: usize, context: usize, threads: i32) -> Result<Session<'m>> {
     let trained = model.n_ctx_train() as usize;
     let prompt_ctx = if context == 0 { trained } else { context.min(trained) };
@@ -73,6 +79,7 @@ pub fn new_session<'m>(backend: &LlamaBackend, model: &'m LlamaModel, max_beams:
         n_ctx: prompt_ctx,
         max_beams,
         cached: Vec::new(),
+        tail_head: Vec::new(),
         beams: 0,
         pos: 0,
     })
@@ -118,6 +125,69 @@ pub fn prefill(s: &mut Session, tokens: &[u32], cancelled: &dyn Fn() -> bool) ->
     s.pos = tokens.len() as i32;
     let last = s.batch.n_tokens() - 1;
     Ok(Some((s.ctx.get_logits_ith(last)[..s.n_vocab].to_vec(), keep)))
+}
+
+// how far the head may drift from the one its tail was evaluated after
+const MAX_DRIFT: usize = 64;
+
+// prefill for prompts whose end stays the same while the text before it grows (prefix, then suffix and markers):
+// moves the tail's KV cells instead of evaluating them again. Its first and last token (the markers) are still evaluated:
+// the first records where the head ended, and the model continues from the old spot if that is stale.
+pub fn prefill_tailed(s: &mut Session, head: &[u32], tail: &[u32], cancelled: &dyn Fn() -> bool) -> Result<Option<(Vec<f32>, usize)>> {
+    let common = |a: &[u32], b: &[u32]| a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let total = head.len() + tail.len();
+    let old = s.cached.len().saturating_sub(tail.len());
+    let near = common(&s.tail_head, head) + MAX_DRIFT >= head.len().max(s.tail_head.len());
+    if tail.len() < 3 || total > s.n_ctx || s.max_beams != 1 || !near || s.cached[old..] != *tail {
+        let done = prefill(s, &[head, tail].concat(), cancelled)?;
+        s.tail_head = if done.is_some() { head.to_vec() } else { Vec::new() };
+        return Ok(done);
+    }
+    if cancelled() {
+        return Ok(None);
+    }
+    let keep = common(&s.cached[..old], head);
+    let moved = tail.len() - 1;
+    // left empty if anything below fails, so the next prompt starts over
+    s.cached.clear();
+    s.ctx.clear_kv_cache_seq(Some(1), None, None)?;
+    // parked in sequence 1, because new tokens must directly follow the last position of their sequence
+    s.ctx.copy_kv_cache_seq(0, 1, Some(old as u32 + 1), Some((old + moved) as u32))?;
+    s.ctx.clear_kv_cache_seq(Some(0), Some(keep as u32), None)?;
+    eval(s, &[&head[keep..], &tail[..1]].concat(), keep, false)?;
+    s.ctx.kv_cache_seq_add(1, None, None, head.len() as i32 - old as i32)?;
+    s.ctx.copy_kv_cache_seq(1, 0, None, None)?;
+    s.ctx.clear_kv_cache_seq(Some(1), None, None)?;
+    eval(s, &tail[moved..], total - 1, true)?;
+    s.cached = [head, tail].concat();
+    s.beams = 1;
+    s.pos = total as i32;
+    Ok(Some((s.ctx.get_logits_ith(0)[..s.n_vocab].to_vec(), keep + moved - 1)))
+}
+
+// evaluates tokens into sequence 0 from position `at`
+fn eval(s: &mut Session, tokens: &[u32], at: usize, logits: bool) -> Result<()> {
+    s.batch.clear();
+    for (i, &t) in tokens.iter().enumerate() {
+        s.batch.add(LlamaToken(t as i32), (at + i) as i32, &[0], logits)?;
+    }
+    s.ctx.decode(&mut s.batch).context("llama.cpp decode")
+}
+
+// continues sequence 0 with several tokens; returns the logits after each
+pub fn extend(s: &mut Session, tokens: &[u32]) -> Result<Vec<Vec<f32>>> {
+    eval(s, tokens, s.pos as usize, true)?;
+    s.pos += tokens.len() as i32;
+    Ok((0..tokens.len() as i32).map(|i| s.ctx.get_logits_ith(i)[..s.n_vocab].to_vec()).collect())
+}
+
+// takes back the last `n` tokens given to extend
+pub fn retract(s: &mut Session, n: usize) -> Result<()> {
+    if n > 0 {
+        s.pos -= n as i32;
+        s.ctx.clear_kv_cache_seq(Some(0), Some(s.pos as u32), None)?;
+    }
+    Ok(())
 }
 
 // beam k continues the beam sort_mask[k] and appends tokens[k]; returns one logits row per beam

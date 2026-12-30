@@ -87,8 +87,8 @@ return {
 		backend = "delta",
 		picker = {
 			"snacks",
-			-- custom opts replace the plugin's snacks defaults, so keep its layout
-			opts = { layout = "vertical", preview = preview, confirm = confirm },
+			-- "select" starts with the preview hidden; <a-p> toggles it
+			opts = { layout = "select", preview = preview, confirm = confirm },
 		},
 	},
 }

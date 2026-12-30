@@ -143,7 +143,7 @@ local function on_line(line)
 			ui.notify(
 				("%s runs on the CPU, which is slow. For the GPU: %s, then press b in :FlccModels"):format(
 					m.model_id or loaded,
-					is_win and "install the Vulkan SDK" or "install glslc and the Vulkan and SPIR-V headers"
+					is_win and "install the Vulkan SDK" or "install glslc (shaderc)"
 				),
 				vim.log.levels.WARN
 			)
@@ -384,7 +384,8 @@ local function build_failed(msg)
 	end
 end
 
--- cargo feature for this machine's GPU; nil on macOS (Metal is always on) and where the Vulkan build tools are missing
+-- cargo feature for this machine's GPU, and whether its headers must be fetched;
+-- nil on macOS (Metal is always on) and where the Vulkan build tools are missing
 local function gpu_feature()
 	if vim.fn.has("mac") == 1 then
 		return nil
@@ -402,11 +403,15 @@ local function gpu_feature()
 			return "vulkan"
 		end
 	end
+	return "vulkan", true
 end
 
 -- compiles the crate, then (re)starts the server on the new binary; a running one keeps serving meanwhile
 local function build(cpu_only)
-	local feature = not cpu_only and gpu_feature() or nil
+	local feature, fetch_headers
+	if not cpu_only then
+		feature, fetch_headers = gpu_feature()
+	end
 	server.logs = server.logs or log_paths()
 	if is_win then
 		-- Windows can't replace a running exe
@@ -446,7 +451,7 @@ local function build(cpu_only)
 			end)
 		end
 	end
-	local ok, err = pcall(vim.system, args, { stdout = collect, stderr = collect }, function(res)
+	local function on_exit(res)
 		vim.schedule(function()
 			local text = vim.trim(table.concat(output))
 			local fh = io.open(server.logs.build, "w")
@@ -483,10 +488,32 @@ local function build(cpu_only)
 				spawn()
 			end
 		end)
-	end)
-	if not ok then
-		build_failed("could not run cargo, is Rust installed? " .. tostring(err))
 	end
+	local function compile(headers)
+		local env = nil
+		if headers then
+			local theirs = vim.env.CMAKE_PREFIX_PATH
+			env = { CMAKE_PREFIX_PATH = headers .. (theirs and theirs ~= "" and ";" .. theirs or "") }
+		end
+		local ok, err = pcall(vim.system, args, { stdout = collect, stderr = collect, env = env }, on_exit)
+		if not ok then
+			build_failed("could not run cargo, is Rust installed? " .. tostring(err))
+		end
+	end
+	if not fetch_headers then
+		compile()
+		return
+	end
+	ui.progress("build", "fetching Vulkan headers")
+	require("flcc.headers").ensure(crate_dir .. "/target", function(headers, err)
+		if headers then
+			compile(headers)
+			return
+		end
+		server.gpu_error = "could not fetch the Vulkan headers: " .. err
+		ui.notify(server.gpu_error .. "\ncompiling for the CPU instead", vim.log.levels.WARN)
+		build(true)
+	end)
 end
 
 local function start()

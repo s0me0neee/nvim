@@ -7,9 +7,9 @@
   "hotload": true,
   "use": {
     "go": "flcc",
-    "java": "flcc",
+    "java": "openinline",
     "python": "flcc",
-    "rust": "openinline",
+    "rust": "flcc",
     "typescript": "flcc",
     "typescriptreact": "flcc"
   },
@@ -144,7 +144,8 @@
         "dir": "~/.local/share/nvim/flcc/openinline-java",
         "format": "qwen",
         "ext": "java",
-        "context": 2048,
+        "context": 1536,
+        "min_score": 0.4,
         "max_len": 48,
         "beams": 1,
         "download_url": "https://huggingface.co/OpenInline/Qwen2.5-Coder-1.5B-Java-FIM-GGUF/resolve/v0.2.0/OpenInline-Java-1.5B-FIM-Q4_K_M.gguf"

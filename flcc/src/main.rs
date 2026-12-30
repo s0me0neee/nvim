@@ -70,6 +70,11 @@ fn superseded(shared: &Shared, job: &Job) -> bool {
 }
 
 fn main() {
+    // llama.cpp otherwise writes the weights through CPU-mapped video memory: 75 s instead of 0.5 s on an RTX 3060
+    if std::env::var_os("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM").is_none() {
+        // SAFETY: no other thread is running yet
+        unsafe { std::env::set_var("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1") };
+    }
     if let Err(e) = run(Args::parse()) {
         eprintln!("flcc: {e:#}");
         std::process::exit(1);

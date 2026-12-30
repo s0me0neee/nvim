@@ -3,19 +3,23 @@
 local M = {}
 
 local ns = vim.api.nvim_create_namespace("flcc_ghost")
-local DEBOUNCE_MS = 60
+-- only merges the events of one keystroke; the server drops requests that newer typing supersedes
+local DEBOUNCE_MS = 15
 -- enough for the server's ~1.4k-token window plus room for its cut to stay stable while typing
 local MAX_PREFIX, MAX_SUFFIX = 16000, 4000
 -- on bench/real this hides half the wrong suggestions (55% -> 28% of cases) for 2 points of saved typing
 local MIN_SCORE = 0.2
 
 local timer = assert(vim.uv.new_timer())
--- the suggestion on screen: anchored where the request was made; alts[i] is the one drawn,
--- each with `text` still to insert, `overlap` bytes of the line it covers, and `cand` = text .. covered text
+-- the suggestion on screen, at row/col; alts[i] is the one drawn, each with `text` still to insert and `overlap`
+-- bytes of the line it covers. `origin` is the line up to where it was asked for, and `cands` what may follow that
 local shown = nil
 -- number of the newest request; `waiting` until it is answered, `pending` if another is due after it
 local seq, waiting, pending = 0, false, false
 local CLIENT = "nvim-" .. vim.fn.getpid()
+-- suggestions typed away from, newest first: fixing a typo brings them back without asking again
+local parked = {}
+local MAX_PARKED = 5
 
 local function current()
 	return shown.alts[shown.i]
@@ -98,6 +102,33 @@ local function fit_to_line(text, rest)
 	end
 end
 
+-- recomputes what is left of a suggestion for the line as it is now; false if it no longer fits
+local function refit(s, line, col)
+	local typed = line:sub(1, col)
+	if typed:sub(1, #s.origin) ~= s.origin then
+		return false
+	end
+	local extra, rest = typed:sub(#s.origin + 1), line:sub(col + 1)
+	local alts, seen = {}, {}
+	local drawn = s.alts and s.alts[s.i].cand
+	for _, cand in ipairs(s.cands) do
+		if cand:sub(1, #extra) == extra then
+			-- auto-pairs may have added closers after the cursor
+			local text, overlap = fit_to_line(cand:sub(#extra + 1), rest)
+			if text and text:match("%S") and not seen[text] then
+				seen[text] = true
+				-- the drawn one first, so the ghost doesn't jump while it still fits
+				table.insert(alts, cand == drawn and 1 or #alts + 1, { cand = cand, text = text, overlap = overlap })
+			end
+		end
+	end
+	if #alts == 0 then
+		return false
+	end
+	s.alts, s.i, s.col = alts, 1, col
+	return true
+end
+
 -- lines read around the cursor; MAX_PREFIX/MAX_SUFFIX trim further, this only bounds the copy on huge buffers
 local LINES_BEFORE, LINES_AFTER = 1500, 400
 
@@ -157,26 +188,18 @@ local function request()
 		end
 		-- the editor already indented this line; the model's guess at more indent would stack on top
 		local indented = line:sub(1, col):match("^%s+$") ~= nil
-		local rest = line:sub(col + 1)
-		local cutoff = tonumber(vim.g.flcc_min_score) or MIN_SCORE
-		local alts, seen = {}, {}
+		local cutoff = tonumber(vim.g.flcc_min_score) or flcc.model_config(language).min_score or MIN_SCORE
+		local cands = {}
 		for k, cand in ipairs(res and res.candidates or {}) do
 			local score = res.scores and res.scores[k]
 			if not score or score >= cutoff then
-				if indented then
-					cand = cand:gsub("^%s+", "")
-				end
-				local text, overlap = fit_to_line(cand, rest)
-				if text and text:match("%S") and not seen[text] then
-					seen[text] = true
-					-- cand keeps the covered line text too, so it can be refitted as typing changes the line
-					alts[#alts + 1] = { cand = text .. rest:sub(1, overlap), text = text, overlap = overlap }
-				end
+				cands[#cands + 1] = indented and cand:gsub("^%s+", "") or cand
 			end
 		end
-		if #alts > 0 then
+		local new = { buf = buf, row = row, origin = line:sub(1, col), cands = cands }
+		if refit(new, line, col) then
 			M.clear()
-			shown = { buf = buf, row = row, col = col, base = line:sub(1, col), alts = alts, i = 1 }
+			shown = new
 			draw()
 			return
 		end
@@ -187,56 +210,45 @@ local function request()
 	end)
 end
 
+-- also outdates a request still running, whose answer would replace the ghost
+local function drop_requests()
+	timer:stop()
+	seq, waiting, pending = seq + 1, false, false
+end
+
 function M.schedule()
 	timer:stop()
 	timer:start(DEBOUNCE_MS, 0, vim.schedule_wrap(request))
 end
 
--- typing what the ghost shows advances it instead of throwing it away
+-- typing what the ghost shows advances it, and deleting back to where one fits restores it
 local function on_change()
+	local buf, row, col = cursor()
+	local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ""
+	local function fits(s)
+		return s.buf == buf and s.row == row and refit(s, line, col)
+	end
 	if shown then
-		local buf, row, col = cursor()
-		local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ""
-		local typed = line:sub(1, col)
-		local extra = typed:sub(#shown.base + 1)
-		-- >=: CursorMovedI fires again at the spot TextChangedI just advanced to
-		local same_spot = buf == shown.buf
-			and row == shown.row
-			and col >= shown.col
-			and typed:sub(1, #shown.base) == shown.base
-		local kept = {}
-		if same_spot then
-			-- the drawn one first, so the ghost doesn't jump while it still fits; typing can also pick another
-			local order = { shown.i }
-			for k = 1, #shown.alts do
-				if k ~= shown.i then
-					order[#order + 1] = k
-				end
-			end
-			for _, k in ipairs(order) do
-				local a = shown.alts[k]
-				if #extra < #a.text and a.text:sub(1, #extra) == extra then
-					local cand = a.cand:sub(#extra + 1)
-					-- auto-pairs may have added closers after the cursor
-					local text, overlap = fit_to_line(cand, line:sub(col + 1))
-					if text and text:match("%S") then
-						kept[#kept + 1] = { cand = cand, text = text, overlap = overlap }
-					end
-				end
-			end
-		end
-		if #kept > 0 then
-			local before = current()
-			shown.alts, shown.i, shown.base, shown.col = kept, 1, typed, col
-			if #extra > 0 or kept[1].text ~= before.text then
+		local text, at = current().text, shown.col
+		if fits(shown) then
+			if col ~= at or current().text ~= text then
 				draw()
 			end
 			-- the model would most likely repeat itself; a new answer would only make the ghost jump
-			timer:stop()
-			pending = false
+			drop_requests()
 			return
 		end
+		table.insert(parked, 1, shown)
+		parked[MAX_PARKED + 1] = nil
 		M.clear()
+	end
+	for k, s in ipairs(parked) do
+		if fits(s) then
+			shown = table.remove(parked, k)
+			draw()
+			drop_requests()
+			return
+		end
 	end
 	M.schedule()
 end
@@ -319,6 +331,7 @@ function M.setup()
 		callback = function()
 			timer:stop()
 			pending = false
+			parked = {}
 			M.clear()
 		end,
 	})
